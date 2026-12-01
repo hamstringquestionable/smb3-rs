@@ -127,6 +127,8 @@ mod types;
 mod builder_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod topography;
 
 use capacity::{SPADE_BUDGET, assign_hb_sprites, promote_hb_slots};
 

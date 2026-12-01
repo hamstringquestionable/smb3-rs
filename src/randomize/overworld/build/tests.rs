@@ -2374,3 +2374,101 @@ fn completion_bit_census() {
     eprintln!("  raw Map_Completions banking               : {} bytes", 8 * 128);
     eprintln!("  free SRAM measured                        : 384 bytes");
 }
+
+/// The topography census: map-SHAPE checks from `topography`, one build pass,
+/// one table per check. Add a check there, add its table here.
+///
+///   1. Pipe-only islands — islands (not the start's or the target's) with no
+///      level, fortress, toad house or bonus game on them. `pass` = empty with
+///      2+ pipe mouths (pipe in, pipe out: the W3 complaint), `dead` = empty
+///      with 1, `run` = the most empty islands chained by pipes in a row.
+///
+/// Run on vanilla terrain, then on generated terrain (the complaint's maps):
+///   CENSUS_SEEDS=200 cargo test --release --lib test_topography_census \
+///     -- --ignored --nocapture
+///   CENSUS_GENERATE=255 CENSUS_SEEDS=200 cargo test --release --lib \
+///     test_topography_census -- --ignored --nocapture
+/// DUMP_SEED=<n> also prints every island of that seed (RENDER=1 for maps).
+#[test]
+#[ignore]
+fn test_topography_census() {
+    use super::topography::{IslandPipes, island_pipes};
+
+    let rom_bytes = match std::fs::read("roms/Super Mario Bros. 3 (USA) (Rev 1).nes") {
+        Ok(b) => b,
+        Err(_) => {
+            eprintln!("ROM not found, skipping");
+            return;
+        }
+    };
+    // RAW rom on purpose: `census_build` applies the map QOL itself, per arm.
+    let rom = Rom::from_bytes(&rom_bytes).expect("ROM parse");
+    let seeds: u64 = std::env::var("CENSUS_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(200);
+    let dump_seed: Option<u64> = std::env::var("DUMP_SEED").ok().and_then(|s| s.parse().ok());
+
+    let per_seed = par_seeds(seeds, |seed| {
+        let result = census_build(&rom, seed);
+        let mut out: [Option<IslandPipes>; 8] = [const { None }; 8];
+        for built in &result.worlds {
+            let ip = island_pipes(built);
+            if Some(seed) == dump_seed {
+                eprintln!("\n--- seed {seed} W{} ---", built.world_idx + 1);
+                for (id, isl) in ip.detail.iter().enumerate() {
+                    let tag = if Some(id) == ip.start_island {
+                        " start"
+                    } else if Some(id) == ip.target_island {
+                        " target"
+                    } else if isl.is_empty() {
+                        " EMPTY"
+                    } else {
+                        ""
+                    };
+                    eprintln!(
+                        "  island {id}: {} nodes, {} mouths, {} content, links {:?}{tag}",
+                        isl.nodes, isl.mouths, isl.content, isl.links
+                    );
+                }
+                if std::env::var("RENDER").is_ok() {
+                    eprint!(
+                        "{}",
+                        route_choice::render_route_choice(built, route_choice::DEFAULT_SLACK)
+                    );
+                }
+            }
+            out[built.world_idx] = Some(ip);
+        }
+        out
+    });
+
+    let terrain = match std::env::var("CENSUS_GENERATE") {
+        Ok(mask) => format!("generated terrain, mask {mask}"),
+        Err(_) => "vanilla terrain".to_string(),
+    };
+    eprintln!("\n=== Topography census: {seeds} seeds, {terrain} ===");
+    eprintln!("\n1. Pipe-only islands (per world; % = of seeds)");
+    eprintln!(
+        "  world  islands/seed  empty/seed  any empty  any pass  any dead   run=1   run=2  run>=3"
+    );
+    for wi in 0..8 {
+        let samples: Vec<&IslandPipes> = per_seed.iter().filter_map(|w| w[wi].as_ref()).collect();
+        let n = samples.len().max(1) as f64;
+        let mean = |f: &dyn Fn(&IslandPipes) -> usize| {
+            samples.iter().map(|s| f(s)).sum::<usize>() as f64 / n
+        };
+        let pct = |f: &dyn Fn(&IslandPipes) -> bool| {
+            100.0 * samples.iter().filter(|s| f(s)).count() as f64 / n
+        };
+        eprintln!(
+            "  W{}     {:>8.2}  {:>10.2}  {:>8.1}%  {:>7.1}%  {:>7.1}%  {:>5.1}%  {:>5.1}%  {:>5.1}%",
+            wi + 1,
+            mean(&|s| s.islands),
+            mean(&|s| s.empty),
+            pct(&|s| s.empty > 0),
+            pct(&|s| s.pass_through > 0),
+            pct(&|s| s.dead_end > 0),
+            pct(&|s| s.longest_empty_run == 1),
+            pct(&|s| s.longest_empty_run == 2),
+            pct(&|s| s.longest_empty_run >= 3),
+        );
+    }
+}
