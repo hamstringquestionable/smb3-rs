@@ -2378,10 +2378,13 @@ fn completion_bit_census() {
 /// The topography census: map-SHAPE checks from `topography`, one build pass,
 /// one table per check. Add a check there, add its table here.
 ///
-///   1. Pipe-only islands — islands (not the start's or the target's) with no
-///      level, fortress, toad house or bonus game on them. `pass` = empty with
-///      2+ pipe mouths (pipe in, pipe out: the W3 complaint), `dead` = empty
-///      with 1, `run` = the most empty islands chained by pipes in a row.
+///   1. Island links — islands are joined by pipes and canoes. A pipe island
+///      is a USELESS stop when it has no fort, toad house, bonus game, Hammer
+///      Bro or dock and is not a fork (3+ neighbours); levels don't count, a
+///      level on an island is skipped. `pass` = useless with 2+ pipe mouths
+///      (functionally one long pipe: the W3 complaint), `run>=2` = useless
+///      stops chained. `spare` = pipe pairs that close a loop rather than
+///      just connect — the pairs that can make route choice.
 ///
 /// Run on vanilla terrain, then on generated terrain (the complaint's maps):
 ///   CENSUS_SEEDS=200 cargo test --release --lib test_topography_census \
@@ -2392,7 +2395,7 @@ fn completion_bit_census() {
 #[test]
 #[ignore]
 fn test_topography_census() {
-    use super::topography::{IslandPipes, island_pipes};
+    use super::topography::{IslandLinks, island_links};
 
     let rom_bytes = match std::fs::read("roms/Super Mario Bros. 3 (USA) (Rev 1).nes") {
         Ok(b) => b,
@@ -2408,24 +2411,35 @@ fn test_topography_census() {
 
     let per_seed = par_seeds(seeds, |seed| {
         let result = census_build(&rom, seed);
-        let mut out: [Option<IslandPipes>; 8] = [const { None }; 8];
+        let mut out: [Option<IslandLinks>; 8] = [const { None }; 8];
         for built in &result.worlds {
-            let ip = island_pipes(built);
+            let il = island_links(built);
             if Some(seed) == dump_seed {
-                eprintln!("\n--- seed {seed} W{} ---", built.world_idx + 1);
-                for (id, isl) in ip.detail.iter().enumerate() {
-                    let tag = if Some(id) == ip.start_island {
+                eprintln!(
+                    "\n--- seed {seed} W{} ({} spare pipes) ---",
+                    built.world_idx + 1,
+                    il.spare_pipes
+                );
+                for (id, isl) in il.detail.iter().enumerate() {
+                    let tag = if Some(id) == il.start_island {
                         " start"
-                    } else if Some(id) == ip.target_island {
+                    } else if Some(id) == il.target_island {
                         " target"
-                    } else if isl.is_empty() {
-                        " EMPTY"
+                    } else if isl.is_useless_stop() {
+                        " USELESS"
+                    } else if isl.is_fork() {
+                        " fork"
                     } else {
                         ""
                     };
                     eprintln!(
-                        "  island {id}: {} nodes, {} mouths, {} content, links {:?}{tag}",
-                        isl.nodes, isl.mouths, isl.content, isl.links
+                        "  island {id}: {} nodes, {} pipes, {} docks, {} useful, {} levels, neighbours {:?}{tag}",
+                        isl.nodes,
+                        isl.pipe_mouths,
+                        isl.docks,
+                        isl.useful,
+                        isl.levels,
+                        isl.neighbors
                     );
                 }
                 if std::env::var("RENDER").is_ok() {
@@ -2435,7 +2449,7 @@ fn test_topography_census() {
                     );
                 }
             }
-            out[built.world_idx] = Some(ip);
+            out[built.world_idx] = Some(il);
         }
         out
     });
@@ -2445,30 +2459,30 @@ fn test_topography_census() {
         Err(_) => "vanilla terrain".to_string(),
     };
     eprintln!("\n=== Topography census: {seeds} seeds, {terrain} ===");
-    eprintln!("\n1. Pipe-only islands (per world; % = of seeds)");
+    eprintln!("\n1. Island links (per world; /seed = mean, % = of seeds)");
     eprintln!(
-        "  world  islands/seed  empty/seed  any empty  any pass  any dead   run=1   run=2  run>=3"
+        "  world  pipe-isl  dock-isl  useless  any useless  any pass  run>=2   forks   spare"
     );
     for wi in 0..8 {
-        let samples: Vec<&IslandPipes> = per_seed.iter().filter_map(|w| w[wi].as_ref()).collect();
+        let samples: Vec<&IslandLinks> = per_seed.iter().filter_map(|w| w[wi].as_ref()).collect();
         let n = samples.len().max(1) as f64;
-        let mean = |f: &dyn Fn(&IslandPipes) -> usize| {
+        let mean = |f: &dyn Fn(&IslandLinks) -> usize| {
             samples.iter().map(|s| f(s)).sum::<usize>() as f64 / n
         };
-        let pct = |f: &dyn Fn(&IslandPipes) -> bool| {
+        let pct = |f: &dyn Fn(&IslandLinks) -> bool| {
             100.0 * samples.iter().filter(|s| f(s)).count() as f64 / n
         };
         eprintln!(
-            "  W{}     {:>8.2}  {:>10.2}  {:>8.1}%  {:>7.1}%  {:>7.1}%  {:>5.1}%  {:>5.1}%  {:>5.1}%",
+            "  W{}     {:>8.2}  {:>8.2}  {:>7.2}  {:>10.1}%  {:>7.1}%  {:>5.1}%  {:>6.2}  {:>6.2}",
             wi + 1,
-            mean(&|s| s.islands),
-            mean(&|s| s.empty),
-            pct(&|s| s.empty > 0),
-            pct(&|s| s.pass_through > 0),
-            pct(&|s| s.dead_end > 0),
-            pct(&|s| s.longest_empty_run == 1),
-            pct(&|s| s.longest_empty_run == 2),
-            pct(&|s| s.longest_empty_run >= 3),
+            mean(&|s| s.pipe_islands),
+            mean(&|s| s.dock_islands),
+            mean(&|s| s.useless),
+            pct(&|s| s.useless > 0),
+            pct(&|s| s.useless_pass > 0),
+            pct(&|s| s.longest_useless_run >= 2),
+            mean(&|s| s.forks),
+            mean(&|s| s.spare_pipes),
         );
     }
 }
