@@ -18,6 +18,11 @@ deploys.
   a Kuribo's Shoe and walks on munchers, but throws no hammers. Koopas and
   Buzzy Beetles still drop their shells, and it still kicks them.
 
+### Fixed
+
+- A Tanooki statue that grabs a Frog or Hammer Suit no longer stays a gray
+  statue for good, unable to enter pipes (the vanilla 7-8 softlock).
+
 ## [3.3.0] - 2026-11-24
 
 ### Added
