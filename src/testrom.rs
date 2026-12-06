@@ -1091,8 +1091,10 @@ pub fn build(vanilla: &[u8], spec: &TestRomSpec) -> Result<TestRom, String> {
             crate::randomize::qol::apply_macobra_patches(&mut rom);
             rom.set_tag("qol/statue_suit");
             crate::randomize::qol::fix_statue_suit_softlock(&mut rom);
+            rom.set_tag("qol/whistle_edge");
+            crate::randomize::qol::fix_whistle_edge_loop(&mut rom);
             report.push(
-                "always-on patches: stomp_fairness, real_time_clock, desert_bro_arena, big_q_blocks, macobra, statue_suit"
+                "always-on patches: stomp_fairness, real_time_clock, desert_bro_arena, big_q_blocks, macobra, statue_suit, whistle_edge"
                     .to_string(),
             );
         } else {
