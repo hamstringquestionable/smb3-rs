@@ -4369,6 +4369,16 @@ always multiples of 16, so a delta of 6 would step straight past the player and
 leave them drawn while the gust blew through. It should divide 240 too, or the
 target-edge compare that ends the state never fires.
 
+**Vanilla bug: the gust never ends on a screen-edge player.** On the hit frame
+`WWFX_WarpDoWind` does `JMP PRG011_A3D9` (CPU `$A3B7`, file `0x163C7`) straight
+to the draw, skipping the target-edge compare at `PRG011_A3BA`. The map scrolls
+by whole screens, so a standing player's screen X is column × 16: in column 15
+(X 240, gust from the left) or column 0 (X 0, gust from the right) the player
+*is* the target, the compare is skipped on exactly the frame it would pass,
+and the gust wraps through 255 and repeats forever. Vanilla W7 has nodes in
+both columns; the W7 lagoon canoe reaches the map's right edge.
+`qol::fix_whistle_edge_loop` retargets that `JMP` to `$A3BA` (always on).
+
 The 32-frame flash is **not** whistle-private: `WarpWhistle_Flash` (PRG011
 `$A32B`; its `LDA #$20` sits at `$A32F`, operand at `$A330` = file `0x16340`) is
 also the hand trap's `HT_Flash`. The wind sprite alternates frames on `Map_WWOrHT_Cnt AND

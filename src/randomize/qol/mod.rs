@@ -16,6 +16,7 @@ mod map_warp;
 mod overworld_map;
 mod starting_state;
 mod statue_suit;
+mod whistle_edge;
 // Retires the 2-player Vs Challenge, whose trigger is unsound once the two
 // players can be in different worlds and which bypassed the map's
 // tile-enterability rules. Unconditional, and it frees 339 bytes of PRG030.
@@ -47,6 +48,7 @@ pub(crate) use overworld_map::{
 };
 pub(crate) use starting_state::{set_starting_lives, write_starting_items};
 pub(crate) use statue_suit::fix_statue_suit_softlock;
+pub(crate) use whistle_edge::fix_whistle_edge_loop;
 
 #[cfg(test)]
 pub(crate) mod test_support {

@@ -1058,6 +1058,11 @@ pub(super) fn engine_patches(
         randomize::qol::remove_n_cards(rom);
     }
 
+    // A warp whistle blown from a screen-edge column loops the tornado
+    // forever. Always applied: vanilla bug, two bytes in place.
+    rom.set_tag("qol/whistle_edge");
+    randomize::qol::fix_whistle_edge_loop(rom);
+
     // Fix canoe softlocks. Always applied: the vanilla W3 canoe is always
     // present (and the W8 canoe is present when `8s are Wild` is on), and canoes
     // are also reachable via spade and toad-house shuffle. The fix is
