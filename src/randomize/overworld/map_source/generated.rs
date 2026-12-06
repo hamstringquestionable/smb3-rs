@@ -121,10 +121,12 @@ struct Targets {
     /// A secret area: a small tree in a strip of its own, the map's last
     /// scroll view, with one way in (see [`grow_pocket`]).
     pocket: Option<PocketTarget>,
-    /// The world's pipe pairs (`VANILLA_PIPE_PAIRS`). With `n` of them the
+    /// How many pipe islands to make, not the builder's budget (that is
+    /// `VANILLA_PIPE_PAIRS`, set apart from this). With `n` here the
     /// layout splits into islands `n - 1` times, plus once more
     /// `extra_split` of the time; the builder's connectivity phase joins
-    /// each island with a pair and leaves any spare for routing.
+    /// each island with a pair and leaves any spare for routing. Usually
+    /// the world's vanilla pair count; W3 sets one less to keep pairs spare.
     pipe_pairs: usize,
     /// Each island past the start's gets this share, in percent, of the nodes
     /// not yet dealt: (25, 50) makes islands of a size, a low range one big
@@ -251,8 +253,17 @@ const W3_TARGETS: Targets = Targets {
     start_to_target: (13, 20),
     rocks: (0, 2),
     pocket: None,
-    pipe_pairs: 3,
-    island_share: (4, 10),
+    // One less than the builder's 3 (`VANILLA_PIPE_PAIRS`), which this does
+    // not change: 1-2 pipe islands instead of 2-3, so connecting them leaves
+    // the builder a pair or two for loops and forks. With every pair spent
+    // on reaching islands, most islands were pipe-in, pipe-out stops with
+    // nothing on them (player reports, 2026-12; `test_topography_census`).
+    // The docks reach the rest.
+    pipe_pairs: 2,
+    // A quarter bigger than the (4, 10) the split started with, the mainland
+    // smaller to match: room on the islands for forts and routes, not just a
+    // pipe mouth (user, 2026-12). Useless pipe stops 0.64 -> 0.43 per seed.
+    island_share: (5, 13),
     dock_islands: (3, 5),
     mainland_docks: (1, 2),
     extra_dock_islands: None,

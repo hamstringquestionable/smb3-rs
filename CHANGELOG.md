@@ -18,6 +18,14 @@ deploys.
   a Kuribo's Shoe and walks on munchers, but throws no hammers. Koopas and
   Buzzy Beetles still drop their shells, and it still kicks them.
 
+### Changed
+
+- Generated World 3 maps have fewer, bigger pipe islands, so fewer of its
+  pipes are spent just reaching islands and the spare ones give more route
+  choices.
+- Fortresses now often sit on pipe islands that would otherwise hold
+  nothing, so more pipe trips lead somewhere worth going.
+
 ### Fixed
 
 - A Tanooki statue that grabs a Frog or Hammer Suit no longer stays a gray

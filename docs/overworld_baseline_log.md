@@ -34,6 +34,22 @@ hashes they describe are gone; the reasoning is not.
 
 ## Entries
 
+### 2026-12-06 — forts prefer empty pipe islands (feature/topography-census)
+
+**Intended: where forts land moves on every seed; map terrain unchanged.**
+The forts phase now gives each fort a 50% chance (`ISLAND_FIRST`) of going
+to a pipe island with nothing on it, when one is open. The coin flip draws
+from the build stream, so every later draw in that world shifts too: all 20
+seeds move. The default options use vanilla terrain, so the W3 generator
+change in the same branch (`island_share` 4-10% -> 5-13%) does not reach
+this hash.
+
+Established by census, 1000 seeds, both terrains: route-census linearity
+unchanged within noise (vanilla 5.61% -> 5.56%, generated 8.26% -> 7.88%;
+W1 identical), `all_world_targets_reachable` passes at 500 seeds, and the
+topography census shows the share of forts on pipe islands rising where
+islands were empty (generated W3 10% -> 32%, W6 1% -> 13%).
+
 ### 2026-11-12 — World 5's arenas join the Hammer Bro pool (fix/3hb18-tileset)
 
 **Intended: the writer deals from a 16-arena pool instead of 14; map shape
