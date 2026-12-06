@@ -23,6 +23,8 @@ deploys.
 - Generated World 3 maps have fewer, bigger pipe islands, so fewer of its
   pipes are spent just reaching islands and the spare ones give more route
   choices.
+- Fortresses now often sit on pipe islands that would otherwise hold
+  nothing, so more pipe trips lead somewhere worth going.
 
 ## [3.3.0] - 2026-11-24
 
