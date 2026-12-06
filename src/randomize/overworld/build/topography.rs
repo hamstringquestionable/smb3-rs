@@ -30,6 +30,7 @@ pub(super) struct IslandInfo {
     /// Things worth a trip: see [`worth_a_trip`].
     pub(super) useful: usize,
     pub(super) levels: usize,
+    pub(super) forts: usize,
     /// Distinct other islands it links to by pipe or canoe.
     pub(super) neighbors: Vec<usize>,
 }
@@ -64,6 +65,10 @@ pub(super) struct IslandLinks {
     pub(super) longest_useless_run: usize,
     /// Pipe islands that are forks.
     pub(super) forks: usize,
+    /// Forts in the world, and those on a pipe island (start's and goal's
+    /// islands excluded).
+    pub(super) forts: usize,
+    pub(super) island_forts: usize,
     /// Pipe pairs not needed to reach anything: with canoe links taken
     /// first, every pair that joins two already-joined islands closes a
     /// loop. These are the pairs that make route choice; the rest only
@@ -124,6 +129,11 @@ pub(super) fn island_links(built: &BuiltWorld) -> IslandLinks {
         detail.push(info);
     }
 
+    for s in built.slots.iter().filter(|s| s.kind == SlotKind::Fortress) {
+        if let Some(&id) = island_of.get(&s.pos) {
+            detail[id].forts += 1;
+        }
+    }
     let useful = worth_a_trip(built);
     for p in &useful {
         if let Some(&id) = island_of.get(p) {
@@ -179,10 +189,13 @@ pub(super) fn island_links(built: &BuiltWorld) -> IslandLinks {
     let target_island = target.and_then(|p| island_of.get(&p).copied());
     let counted = |id: usize| Some(id) != start_island && Some(id) != target_island;
 
-    let mut out = IslandLinks { start_island, target_island, spare_pipes, ..Default::default() };
+    let forts = built.slots.iter().filter(|s| s.kind == SlotKind::Fortress).count();
+    let mut out =
+        IslandLinks { start_island, target_island, spare_pipes, forts, ..Default::default() };
     for isl in detail.iter().enumerate().filter(|&(id, _)| counted(id)).map(|(_, i)| i) {
         if isl.pipe_mouths > 0 {
             out.pipe_islands += 1;
+            out.island_forts += isl.forts;
             out.forks += usize::from(isl.is_fork());
             if isl.is_useless_stop() {
                 out.useless += 1;

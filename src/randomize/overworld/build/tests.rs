@@ -2461,7 +2461,7 @@ fn test_topography_census() {
     eprintln!("\n=== Topography census: {seeds} seeds, {terrain} ===");
     eprintln!("\n1. Island links (per world; /seed = mean, % = of seeds)");
     eprintln!(
-        "  world  pipe-isl  dock-isl  useless  any useless  any pass  run>=2   forks   spare"
+        "  world  pipe-isl  dock-isl  useless  any useless  any pass  run>=2   forks   spare  fort-on-isl  world-w/-isl-fort"
     );
     for wi in 0..8 {
         let samples: Vec<&IslandLinks> = per_seed.iter().filter_map(|w| w[wi].as_ref()).collect();
@@ -2473,7 +2473,7 @@ fn test_topography_census() {
             100.0 * samples.iter().filter(|s| f(s)).count() as f64 / n
         };
         eprintln!(
-            "  W{}     {:>8.2}  {:>8.2}  {:>7.2}  {:>10.1}%  {:>7.1}%  {:>5.1}%  {:>6.2}  {:>6.2}",
+            "  W{}     {:>8.2}  {:>8.2}  {:>7.2}  {:>10.1}%  {:>7.1}%  {:>5.1}%  {:>6.2}  {:>6.2}  {:>10.1}%  {:>16.1}%",
             wi + 1,
             mean(&|s| s.pipe_islands),
             mean(&|s| s.dock_islands),
@@ -2483,6 +2483,8 @@ fn test_topography_census() {
             pct(&|s| s.longest_useless_run >= 2),
             mean(&|s| s.forks),
             mean(&|s| s.spare_pipes),
+            100.0 * mean(&|s| s.island_forts) / mean(&|s| s.forts).max(1e-9),
+            pct(&|s| s.island_forts > 0),
         );
     }
 }
