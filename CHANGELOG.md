@@ -26,6 +26,15 @@ deploys.
 - Fortresses now often sit on pipe islands that would otherwise hold
   nothing, so more pipe trips lead somewhere worth going.
 
+### Fixed
+
+- A Tanooki statue that grabs a Frog or Hammer Suit no longer stays a gray
+  statue for good, unable to enter pipes (the vanilla 7-8 softlock).
+
+- Blowing the warp whistle while standing at the very left or right edge of
+  the map screen (the canoe can reach it in World 7) no longer loops the
+  tornado forever.
+
 ## [3.3.0] - 2026-11-24
 
 ### Added
