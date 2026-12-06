@@ -260,7 +260,10 @@ const W3_TARGETS: Targets = Targets {
     // nothing on them (player reports, 2026-12; `test_topography_census`).
     // The docks reach the rest.
     pipe_pairs: 2,
-    island_share: (4, 10),
+    // A quarter bigger than the (4, 10) the split started with, the mainland
+    // smaller to match: room on the islands for forts and routes, not just a
+    // pipe mouth (user, 2026-12). Useless pipe stops 0.64 -> 0.43 per seed.
+    island_share: (5, 13),
     dock_islands: (3, 5),
     mainland_docks: (1, 2),
     extra_dock_islands: None,

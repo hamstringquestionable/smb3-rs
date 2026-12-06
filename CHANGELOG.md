@@ -20,9 +20,9 @@ deploys.
 
 ### Changed
 
-- Generated World 3 maps have fewer pipe islands and more reached by canoe,
-  so far fewer islands are just a pipe in and a pipe out, and the spare
-  pipes give more route choices.
+- Generated World 3 maps have fewer, bigger pipe islands, so fewer of its
+  pipes are spent just reaching islands and the spare ones give more route
+  choices.
 
 ## [3.3.0] - 2026-11-24
 
