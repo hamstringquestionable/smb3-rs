@@ -1066,6 +1066,11 @@ pub(super) fn engine_patches(
     rom.set_tag("qol/fix_canoe_softlock");
     randomize::qol::fix_canoe_softlock(rom);
 
+    // A Tanooki statue that collects a Frog or Hammer Suit stays a statue for
+    // good and cannot enter pipes. Always applied: vanilla bug, no free space.
+    rom.set_tag("qol/statue_suit");
+    randomize::qol::fix_statue_suit_softlock(rom);
+
     // A Boom-Boom killed before his fight starts (a shuffled-in shell can do
     // it) still drops the orb. Always applied: vanilla never kills him that
     // early, so the patch changes nothing there.
