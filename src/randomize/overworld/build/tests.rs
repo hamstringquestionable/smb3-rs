@@ -2486,3 +2486,111 @@ fn test_topography_census() {
         );
     }
 }
+
+/// The topography checks on the exact worlds a player gets from a seed: the
+/// shipped pipeline (`randomize_rom_with_overworld_capture`), default options
+/// with every world generated — what `testrom --randomize --seed N
+/// --generate-world 1..8` builds. For checking a check against hand ratings:
+/// every flagged spot is printed so it can be found on the map.
+///
+/// Census seeds are NOT these worlds (`census_build` draws its own stream), so
+/// rating a census seed would rate a map nobody looked at. When
+/// `roms/rate_gen_seed<N>.nes` exists, its map tiles are compared with the
+/// capture's first, to prove the worlds printed are the worlds rated.
+///
+///   RATE_SEEDS=1,2 cargo test --release --lib test_topography_rated \
+///     -- --ignored --nocapture
+#[test]
+#[ignore]
+fn test_topography_rated() {
+    use super::topography::{forts_on_the_path, island_links, useless_tails};
+    use crate::Options;
+
+    let vanilla = match std::fs::read("roms/Super Mario Bros. 3 (USA) (Rev 1).nes") {
+        Ok(b) => b,
+        Err(_) => {
+            eprintln!("ROM not found, skipping");
+            return;
+        }
+    };
+    let seeds: Vec<u64> = std::env::var("RATE_SEEDS")
+        .unwrap_or_else(|_| "1,2".to_string())
+        .split(',')
+        .map(|s| s.trim().parse().expect("RATE_SEEDS: comma-separated seeds"))
+        .collect();
+    let options = Options { generated_worlds: 0xFF, ..Options::default() };
+
+    for seed in seeds {
+        let (rom, build) =
+            crate::randomize_rom_with_overworld_capture(&vanilla, seed, &options, None)
+                .expect("randomize");
+        let rated_path = format!("roms/rate_gen_seed{seed}.nes");
+        match std::fs::read(&rated_path) {
+            Ok(bytes) => {
+                let rated = Rom::from_bytes_lax(&bytes, true).expect("rated ROM parse");
+                for wi in 0..8 {
+                    let (a, b) =
+                        (rom_data::read_tile_grid(&rom, wi), rom_data::read_tile_grid(&rated, wi));
+                    let same = a.rows() == b.rows()
+                        && a.cols == b.cols
+                        && (0..a.rows()).all(|r| (0..a.cols).all(|c| a.get(r, c) == b.get(r, c)));
+                    assert!(same, "seed {seed} W{}: capture differs from {rated_path}", wi + 1);
+                }
+                eprintln!("\n##### seed {seed} — maps match {rated_path} #####");
+            }
+            Err(_) => eprintln!("\n##### seed {seed} — no {rated_path} to compare #####"),
+        }
+
+        for built in &build.worlds {
+            let wi = built.world_idx;
+            let tiles = rom_data::read_tile_grid(&rom, wi);
+            // "screen 2 (row 4, col 6)", plus what the player sees there.
+            let at = |p: Pos| {
+                let t = tiles.get(p.0, p.1);
+                let what = match t {
+                    0x03..=0x15 => format!("level {}", t - 2),
+                    0xE6 => "hand".to_string(),
+                    0xBC => "troll pipe".to_string(),
+                    _ => format!("tile {t:02X}"),
+                };
+                format!("{what} @ screen {} row {} col {}", p.1 / 16 + 1, p.0, p.1 % 16)
+            };
+            let tails = useless_tails(built);
+            let forced = forts_on_the_path(built);
+            let il = island_links(built);
+            eprintln!(
+                "\n  W{}: {} useless tail(s), {} fort(s) on the path, {} useless pipe stop(s)",
+                wi + 1,
+                tails.len(),
+                forced.len(),
+                il.useless
+            );
+            for t in &tails {
+                let lv: Vec<String> = t.levels.iter().map(|&p| at(p)).collect();
+                eprintln!(
+                    "    tail off screen {} row {} col {}: {} nodes; {}",
+                    t.junction.1 / 16 + 1,
+                    t.junction.0,
+                    t.junction.1 % 16,
+                    t.nodes.len(),
+                    lv.join(", ")
+                );
+            }
+            if std::env::var("SHOW_HB").is_ok() {
+                let hb: Vec<String> = built.hb_sprites.iter().map(|h| at(h.grid_pos)).collect();
+                eprintln!("    Hammer Bro sprites: {}", hb.join(", "));
+                for e in built.sprites.entries.iter().filter(|e| e.grid_pos().is_some()) {
+                    eprintln!("    map sprite {:?} @ {}", e.kind(), at(e.grid_pos().unwrap()));
+                }
+            }
+            for &f in &forced {
+                eprintln!(
+                    "    fort on the path @ screen {} row {} col {}",
+                    f.1 / 16 + 1,
+                    f.0,
+                    f.1 % 16
+                );
+            }
+        }
+    }
+}

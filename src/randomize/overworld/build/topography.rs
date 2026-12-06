@@ -11,10 +11,12 @@
 //! - [`island_links`] — useless pipe stops: islands a pipe takes the player to
 //!   that give them nothing to do and nothing to choose (W3 player reports,
 //!   2026-12).
+//! - [`useless_tails`] — dead ends holding levels and nothing worth a trip.
+//! - [`forts_on_the_path`] — forts the player must walk through, locks open.
 
 use super::types::stamp_slots;
 use super::*;
-use crate::randomize::overworld::map_walker::walk_map_without_canoe;
+use crate::randomize::overworld::map_walker::{walk_map_without_canoe, walk_reachable_blocked};
 
 /// One island's makeup. An island is a component of the walk network with
 /// neither pipe nor canoe edges: both are LINKS between islands here, so a
@@ -25,9 +27,7 @@ pub(super) struct IslandInfo {
     pub(super) nodes: usize,
     pub(super) pipe_mouths: usize,
     pub(super) docks: usize,
-    /// Things worth a trip (user, 2026-12): fortress, toad house, bonus game,
-    /// a Hammer Bro sprite. Levels are not — a level on an island is skipped,
-    /// nothing makes the player play it.
+    /// Things worth a trip: see [`worth_a_trip`].
     pub(super) useful: usize,
     pub(super) levels: usize,
     /// Distinct other islands it links to by pipe or canoe.
@@ -124,19 +124,15 @@ pub(super) fn island_links(built: &BuiltWorld) -> IslandLinks {
         detail.push(info);
     }
 
-    for s in &built.slots {
-        let Some(&id) = island_of.get(&s.pos) else { continue };
-        match s.kind {
-            SlotKind::Fortress | SlotKind::ToadHouse | SlotKind::BonusGame => {
-                detail[id].useful += 1
-            }
-            SlotKind::Level => detail[id].levels += 1,
-            _ => {}
+    let useful = worth_a_trip(built);
+    for p in &useful {
+        if let Some(&id) = island_of.get(p) {
+            detail[id].useful += 1;
         }
     }
-    for hb in &built.hb_sprites {
-        if let Some(&id) = island_of.get(&hb.grid_pos) {
-            detail[id].useful += 1;
+    for s in built.slots.iter().filter(|s| s.kind == SlotKind::Level && !useful.contains(&s.pos)) {
+        if let Some(&id) = island_of.get(&s.pos) {
+            detail[id].levels += 1;
         }
     }
 
@@ -219,4 +215,174 @@ pub(super) fn island_links(built: &BuiltWorld) -> IslandLinks {
 
     out.detail = detail;
     out
+}
+
+/// Take node `q` off the map and see what falls away. Returns whether the
+/// goal is still reachable from the start, and every DEAD END that hung off
+/// `q`: each separate piece of the map the player can no longer reach that
+/// does not hold the goal. When `q` is on every way through, the piece beyond
+/// it holds the goal and is the rest of the world, not a dead end — but other
+/// pieces can still hang off `q` (a branch sprouting from the main path).
+/// `q` itself is in no piece. Locks are held open — they are an overlay and
+/// never stamped on `grid` — so this asks about the map's shape, not its gating.
+///
+/// `q` is removed by blocking the four path cells beside it, not by walling
+/// the node: a pipe or canoe can still land on `q`, but nothing walks on from
+/// it, so the only way past is gone either way.
+fn split_at(built: &BuiltWorld, w: &Walkable, q: Pos) -> (bool, Vec<Vec<Pos>>) {
+    let mut blocked = HashSet::new();
+    for (dr, dc) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+        let (r, c) = (q.0 as i32 + dr, q.1 as i32 + dc);
+        if r >= 0 && c >= 0 {
+            blocked.insert((r as usize, c as usize));
+        }
+    }
+    let walk = |from: Pos| {
+        walk_reachable_blocked(&w.grid, &built.pipe_pairs, Some(from), built.world_idx, &blocked)
+    };
+    let reach = walk(w.start);
+    let mut lost: Vec<Pos> =
+        w.nodes.iter().copied().filter(|&p| p != q && !reach.contains(p)).collect();
+    let mut pieces = Vec::new();
+    while let Some(&seed) = lost.first() {
+        let from_seed = walk(seed);
+        let (piece, rest): (Vec<Pos>, Vec<Pos>) =
+            lost.into_iter().partition(|&p| p == seed || from_seed.contains(p));
+        lost = rest;
+        if !piece.contains(&w.target) {
+            pieces.push(piece);
+        }
+    }
+    (reach.contains(w.target), pieces)
+}
+
+/// The stamped grid, start, goal and every node the player can reach, which
+/// every cut-off check here starts from.
+struct Walkable {
+    grid: Grid,
+    start: Pos,
+    target: Pos,
+    nodes: Vec<Pos>,
+}
+
+fn walkable(built: &BuiltWorld) -> Option<Walkable> {
+    let mut grid = built.grid.clone();
+    stamp_slots(&mut grid, &built.slots);
+    let start = rom_data::find_start(&grid)?;
+    let target = find_target(&grid, built.world_idx)?;
+    let reach = walk_reachable_blocked(
+        &grid,
+        &built.pipe_pairs,
+        Some(start),
+        built.world_idx,
+        &HashSet::new(),
+    );
+    let mut nodes: Vec<Pos> = Vec::new();
+    for r in 0..grid.rows() {
+        for c in 0..grid.cols {
+            if rom_data::VALID_BLANK_TILES.contains(&built.grid.get(r, c)) {
+                nodes.push((r, c));
+            }
+        }
+    }
+    nodes.extend(built.slots.iter().map(|s| s.pos));
+    nodes.extend(built.pipe_pairs.iter().flat_map(|&(a, b)| [a, b]));
+    nodes.extend(
+        rom_data::canoe_edges(built.world_idx, &built.grid).iter().flat_map(|&(a, b)| [a, b]),
+    );
+    nodes.push(target);
+    nodes.sort_unstable();
+    nodes.dedup();
+    nodes.retain(|&p| reach.contains(p));
+    Some(Walkable { grid, start, target, nodes })
+}
+
+/// A dead end nobody has a reason to enter: part of the map that hangs off the
+/// rest through one node, holds at least one level, and nothing worth a trip
+/// ([`worth_a_trip`]: a fortress, toad house, bonus game, Hammer Bro, or an
+/// item-paying piranha plant). Players skip these every time (user ratings,
+/// 2026-12-05: "no value, will ALWAYS be skipped").
+#[derive(Clone, Debug)]
+pub(super) struct Tail {
+    /// The node it hangs off; not part of the tail.
+    pub(super) junction: Pos,
+    /// Every node in it.
+    pub(super) nodes: Vec<Pos>,
+    /// The level slots in it.
+    pub(super) levels: Vec<Pos>,
+}
+
+/// Every useless tail in a world, largest first. A tail inside a bigger one is
+/// not listed again.
+pub(super) fn useless_tails(built: &BuiltWorld) -> Vec<Tail> {
+    let Some(w) = walkable(built) else { return Vec::new() };
+    let useful = worth_a_trip(built);
+    let levels: HashSet<Pos> = built
+        .slots
+        .iter()
+        .filter(|s| s.kind == SlotKind::Level && !useful.contains(&s.pos))
+        .map(|s| s.pos)
+        .collect();
+
+    let mut tails: Vec<Tail> = Vec::new();
+    for &q in w.nodes.iter().filter(|&&q| q != w.start && q != w.target) {
+        for piece in split_at(built, &w, q).1 {
+            if piece.iter().any(|p| useful.contains(p)) {
+                continue;
+            }
+            let lv: Vec<Pos> = piece.iter().copied().filter(|p| levels.contains(p)).collect();
+            if !lv.is_empty() {
+                tails.push(Tail { junction: q, nodes: piece, levels: lv });
+            }
+        }
+    }
+    // Largest first, then drop any tail whose nodes all sit in one kept.
+    tails.sort_by(|a, b| b.nodes.len().cmp(&a.nodes.len()).then(a.junction.cmp(&b.junction)));
+    let mut kept: Vec<Tail> = Vec::new();
+    for t in tails {
+        if !kept.iter().any(|k| t.nodes.iter().all(|p| k.nodes.contains(p))) {
+            kept.push(t);
+        }
+    }
+    kept
+}
+
+/// Fortresses on every way through, locks held open: the player walks through
+/// them anyway, so playing them is no choice. The builder already refuses to
+/// place one (`WorldState::forced_positions`); this reports what got through.
+pub(super) fn forts_on_the_path(built: &BuiltWorld) -> Vec<Pos> {
+    let Some(w) = walkable(built) else { return Vec::new() };
+    built
+        .slots
+        .iter()
+        .filter(|s| s.kind == SlotKind::Fortress)
+        .map(|s| s.pos)
+        .filter(|&q| !split_at(built, &w, q).0)
+        .collect()
+}
+
+/// Every spot worth a trip on its own (user, 2026-12): a fortress, toad house,
+/// bonus game, Hammer Bro sprite, or a piranha plant level that pays out an
+/// item. Plain levels are not — nothing makes the player play one.
+///
+/// A plant counts only where it is one of the two vanilla plant levels: with
+/// Piranha Shuffle Off on a generated map those are pinned to World 7 slots
+/// (`piranha_home`), which is what this can see. Under Wild the plants sit on
+/// ordinary levels and count as levels, as they should. Under On the plant
+/// levels are dealt by the writer, after the build, so they count as levels
+/// here too — an undercount of destinations, never an overcount.
+fn worth_a_trip(built: &BuiltWorld) -> HashSet<Pos> {
+    let plant = |pin: Option<(usize, usize)>| {
+        rom_data::MAP_OBJ_ENTRY_LINKS.iter().any(|&(w, _, entry)| pin == Some((w, entry)))
+    };
+    built
+        .slots
+        .iter()
+        .filter(|s| {
+            matches!(s.kind, SlotKind::Fortress | SlotKind::ToadHouse | SlotKind::BonusGame)
+                || (s.kind == SlotKind::Level && plant(s.pin))
+        })
+        .map(|s| s.pos)
+        .chain(built.hb_sprites.iter().map(|h| h.grid_pos))
+        .collect()
 }
