@@ -143,6 +143,10 @@ fn census_arm(seed: u64) -> CensusArm {
 /// here, per arm. The shared parallel body of the censuses.
 fn census_build(rom: &Rom, seed: u64) -> BuildResult {
     let arm = census_arm(seed);
+    // CENSUS_HB=1: the Hammer Bro shuffle on (the shipped default), so the
+    // wandering sprites are placed. Off unless asked, so every census figure
+    // recorded without it stays comparable.
+    let hb = std::env::var("CENSUS_HB").is_ok();
     let rom = apply_qol_variant(rom, arm == CensusArm::HammerRocks, arm == CensusArm::EightsWild);
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     let mut catalog = NodeCatalog::build(&rom, false);
@@ -182,7 +186,7 @@ fn census_build(rom: &Rom, seed: u64) -> BuildResult {
         overworld::pickup::PickupFlags {
             shuffle_spade_games: true,
             shuffle_toad_houses: true,
-            ..Default::default()
+            shuffle_hammer_bros: hb,
         },
     );
     build(
@@ -191,6 +195,7 @@ fn census_build(rom: &Rom, seed: u64) -> BuildResult {
         &mut rng,
         BuildFlags {
             shuffle_toad_houses: true,
+            shuffle_hammer_bros: hb,
             eights_are_wild: arm == CensusArm::EightsWild,
             ..Default::default()
         },
@@ -2461,7 +2466,7 @@ fn test_topography_census() {
     eprintln!("\n=== Topography census: {seeds} seeds, {terrain} ===");
     eprintln!("\n1. Island links (per world; /seed = mean, % = of seeds)");
     eprintln!(
-        "  world  pipe-isl  dock-isl  useless  any useless  any pass  run>=2   forks   spare  fort-on-isl  world-w/-isl-fort"
+        "  world  pipe-isl  dock-isl  useless  any useless  any pass  run>=2   forks   spare  fort-on-isl  world-w/-isl-fort  hb-on-isl"
     );
     for wi in 0..8 {
         let samples: Vec<&IslandLinks> = per_seed.iter().filter_map(|w| w[wi].as_ref()).collect();
@@ -2473,7 +2478,7 @@ fn test_topography_census() {
             100.0 * samples.iter().filter(|s| f(s)).count() as f64 / n
         };
         eprintln!(
-            "  W{}     {:>8.2}  {:>8.2}  {:>7.2}  {:>10.1}%  {:>7.1}%  {:>5.1}%  {:>6.2}  {:>6.2}  {:>10.1}%  {:>16.1}%",
+            "  W{}     {:>8.2}  {:>8.2}  {:>7.2}  {:>10.1}%  {:>7.1}%  {:>5.1}%  {:>6.2}  {:>6.2}  {:>10.1}%  {:>16.1}%  {:>8.1}%",
             wi + 1,
             mean(&|s| s.pipe_islands),
             mean(&|s| s.dock_islands),
@@ -2485,6 +2490,7 @@ fn test_topography_census() {
             mean(&|s| s.spare_pipes),
             100.0 * mean(&|s| s.island_forts) / mean(&|s| s.forts).max(1e-9),
             pct(&|s| s.island_forts > 0),
+            100.0 * mean(&|s| s.island_hb) / mean(&|s| s.hb_sprites).max(1e-9),
         );
     }
 }
