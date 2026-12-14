@@ -148,9 +148,16 @@ pub(super) fn march_distances(
 }
 
 /// Pick `count` positions from `candidates`, spread out in the march graph:
-/// greedily accept a shuffled candidate that is at least
-/// [`MIN_HB_SEPARATION_LEGS`] legs from every position already chosen — or
-/// unreachable from all of them, which is better still.
+/// greedily accept a shuffled candidate that no position already chosen can
+/// reach at all, then, when those run out, one at least
+/// [`MIN_HB_SEPARATION_LEGS`] legs from every position already chosen.
+///
+/// Unreachable comes first because it is the best separation there is: two
+/// sprites that can never meet never collide. It is also how sprites reach
+/// pipe islands — a bro cannot march through a pipe, so one on an island has
+/// it to itself and makes the trip there worth taking (user, 2026-12). The
+/// first sprite has nothing to be apart from and is a plain random pick, so
+/// islands get sprites more often, not always.
 ///
 /// Best-effort by design. A cramped world may not hold `count` sprites at the
 /// full separation, so the floor is relaxed one leg at a time and, failing
@@ -173,7 +180,9 @@ pub(super) fn pick_spread_positions<R: Rng>(
     // most `count` BFS passes per world.
     let mut reach: Vec<HashMap<Pos, u32>> = Vec::with_capacity(count);
 
-    for floor in (1..=MIN_HB_SEPARATION_LEGS).rev() {
+    // `u32::MAX` admits only tiles no chosen sprite reaches: no march is
+    // that long.
+    for floor in std::iter::once(u32::MAX).chain((1..=MIN_HB_SEPARATION_LEGS).rev()) {
         if chosen.len() == count {
             break;
         }

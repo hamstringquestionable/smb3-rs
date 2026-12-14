@@ -31,6 +31,7 @@ pub(super) struct IslandInfo {
     pub(super) useful: usize,
     pub(super) levels: usize,
     pub(super) forts: usize,
+    pub(super) hb_sprites: usize,
     /// Distinct other islands it links to by pipe or canoe.
     pub(super) neighbors: Vec<usize>,
 }
@@ -69,6 +70,9 @@ pub(super) struct IslandLinks {
     /// islands excluded).
     pub(super) forts: usize,
     pub(super) island_forts: usize,
+    /// Wandering Hammer Bro sprites, and those starting on a pipe island.
+    pub(super) hb_sprites: usize,
+    pub(super) island_hb: usize,
     /// Pipe pairs not needed to reach anything: with canoe links taken
     /// first, every pair that joins two already-joined islands closes a
     /// loop. These are the pairs that make route choice; the rest only
@@ -134,6 +138,11 @@ pub(super) fn island_links(built: &BuiltWorld) -> IslandLinks {
             detail[id].forts += 1;
         }
     }
+    for h in &built.hb_sprites {
+        if let Some(&id) = island_of.get(&h.grid_pos) {
+            detail[id].hb_sprites += 1;
+        }
+    }
     let useful = worth_a_trip(built);
     for p in &useful {
         if let Some(&id) = island_of.get(p) {
@@ -192,10 +201,12 @@ pub(super) fn island_links(built: &BuiltWorld) -> IslandLinks {
     let forts = built.slots.iter().filter(|s| s.kind == SlotKind::Fortress).count();
     let mut out =
         IslandLinks { start_island, target_island, spare_pipes, forts, ..Default::default() };
+    out.hb_sprites = built.hb_sprites.len();
     for isl in detail.iter().enumerate().filter(|&(id, _)| counted(id)).map(|(_, i)| i) {
         if isl.pipe_mouths > 0 {
             out.pipe_islands += 1;
             out.island_forts += isl.forts;
+            out.island_hb += isl.hb_sprites;
             out.forks += usize::from(isl.is_fork());
             if isl.is_useless_stop() {
                 out.useless += 1;

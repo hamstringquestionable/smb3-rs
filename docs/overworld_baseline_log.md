@@ -34,6 +34,21 @@ hashes they describe are gone; the reasoning is not.
 
 ## Entries
 
+### 2026-12-14 — Hammer Bro sprites spread to unreachable pockets first (feature/hb-spread-pockets)
+
+**Intended: the starting tile of wandering Hammer Bro sprites moves; map
+terrain and slot contents unchanged.** `march::pick_spread_positions` now
+tries, before its leg-distance tiers, the tiles no already-chosen sprite can
+march to at all (a pipe island, a pocket walled off by levels). The default
+options shuffle Hammer Bros, so 18 of the 20 seeds move; seeds 10 and 11 pick
+the same tiles as before.
+
+Established by census, 1000 seeds, `CENSUS_HB=1` topography census: sprites
+starting on a pipe island rise where islands are scarce (vanilla W3 3% ->
+11%, generated W3 9% -> 18%, W4 3% -> 7%, W6 0.5% -> 5%), W7 and W8
+unchanged; useless pipe stops fall slightly (generated W3 0.51 -> 0.49, W6
+0.72 -> 0.66). `all_world_targets_reachable` passes at 500 seeds.
+
 ### 2026-12-06 — forts prefer empty pipe islands (feature/topography-census)
 
 **Intended: where forts land moves on every seed; map terrain unchanged.**

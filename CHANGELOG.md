@@ -25,6 +25,8 @@ deploys.
   choices.
 - Fortresses now often sit on pipe islands that would otherwise hold
   nothing, so more pipe trips lead somewhere worth going.
+- Wandering Hammer Bros more often start where no other Hammer Bro can
+  march to them, pipe islands included, so they bunch up less.
 
 ### Fixed
 
