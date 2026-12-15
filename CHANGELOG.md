@@ -15,9 +15,9 @@ deploys.
   the route, mostly pairs, with World 8 on its own. Warp pads and locks only
   join worlds in the same group, and the airship out of a group's last world
   is the only way on to the next. Every group takes at least a few levels to
-  get through. One or two of World 8's fortresses can turn up early, in an
-  earlier world, on the beta fortress tile: beat one there and it opens a lock
-  or bridge in World 8.
+  get through. One or two of World 8's fortresses can turn up early in an
+  earlier world; beat one there and it opens a lock or bridge in World 8.
+  With Hints on, they wear the beta fortress tile.
 
 ## [3.4.0] - 2026-12-15
 

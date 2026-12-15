@@ -302,9 +302,10 @@ struct Cli {
     #[arg(long)]
     hidden_worlds: bool,
 
-    /// Maze Lite: worlds are grouped in pairs along the spine (Grass Land
-    /// makes one a triple, World 8 is alone), and telepads, lock keys and
-    /// relocated fortresses stay inside a group. Requires --world-maze.
+    /// Maze Lite: worlds come in small groups along the route (mostly pairs,
+    /// World 8 alone); warp pads, locks and moved fortresses stay inside a
+    /// group, and one or two World 8 fortresses can move to earlier worlds.
+    /// Requires --world-maze.
     #[arg(long)]
     maze_lite: bool,
 
