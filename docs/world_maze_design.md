@@ -2265,6 +2265,28 @@ the fill falls back on 8% (was 10%), the median shortest route is 25 (was
 26), and cross-world locks are 6.8 built / 4.8 fell back — up, because a
 moved fortress opens a World 8 lock from an earlier world.
 
+**Step 3: a per-group floor (2026-12-15).** The first playtest seed (4242)
+had a first group that was a pad, a pipe and the airship, with no level at
+all, while the whole run cleared the content floor easily. Through the
+pipeline over 200 seeds, a group costing only its airship turned up in ~1% of
+seeds per group, and 3 or fewer levels in ~10% for each of the first two.
+`GROUP_FLOOR` = 4 (owner's pick) redeals a deal whose cheapest group before
+World 8 costs fewer than 4 levels (`metrics::group_costs`, exit airship
+counted), sharing `MAX_DEALS` with the whole-run floor.
+
+| | redealt | deals/seed | all 8 used | shipped under 4 |
+|---|---|---|---|---|
+| Full (no group floor) | 20% | 1.28 | 0% | n/a |
+| Lite, groups 1-3 floored | 25% | 1.36 | 0% | 0% |
+| Lite, World 8 floored too | 77% | 4.6 | 36% | 34% |
+
+**World 8 is not floored**, by the owner's decision: a redeal redraws only
+pads and keys, and W8's short walk to the castle (3 or fewer levels on 65% of
+seeds) is its own map's, so floored it burned every deal on a third of seeds
+and still shipped short. W8 wants a review of its own, in the builder — and
+probably in Full maze too, unmeasured. Floored groups after the change:
+groups 1-3 at 3 or fewer on 0% of 200 pipeline seeds.
+
 Full-maze output is byte-identical to before this change (8 seeds, CLI,
 `--no-palettes`): every Lite filter keeps everything when all worlds share one
 group.

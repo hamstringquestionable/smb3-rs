@@ -241,6 +241,24 @@ pub(crate) const DEFAULT_WANDS_REQUIRED: u8 = 3;
 /// route".
 const CONTENT_FLOOR: usize = 10;
 
+/// **Maze Lite's per-group floor**: no group before World 8 may be finished in
+/// fewer than this many levels (its exit airship counted), by
+/// [`metrics::group_costs`]. Owner's pick, 2026-12-15, after a playtest seed
+/// whose first group was a pad, a pipe and the airship. Before it, through the
+/// pipeline over 200 seeds, a group of 3 or fewer turned up in ~10% of seeds
+/// for each of the first two groups and 66% for World 8.
+///
+/// **World 8 is left out.** Floored too, 77% of seeds redealt, 36% used every
+/// deal and 34% still shipped short, at ~3x the generation time — because a
+/// redeal only redraws pads and keys, and World 8's short walk to the castle
+/// is its own map's. Without it: 25% redeal (Full: 20%), none run out, no
+/// measurable time. A short World 8 wants a review of its own, in the builder.
+///
+/// It shares [`MAX_DEALS`] with the whole-run floor and the loop keeps the
+/// best deal it saw, so a seed that cannot meet it ships the closest one
+/// rather than failing.
+const GROUP_FLOOR: u32 = 4;
+
 /// How many deals [`generate`] will pay for before keeping the best it saw.
 ///
 /// The cap is a cost bound, not a correctness one — the loop keeps the longest
@@ -401,6 +419,24 @@ impl GlobalState {
             gates: Vec::new(),
             sources: Vec::new(),
         }
+    }
+
+    /// The worlds in play order: the start world, then along the airship
+    /// edges until they run out or loop.
+    pub(crate) fn spine(&self) -> Vec<usize> {
+        let mut spine = vec![self.start.0];
+        while let Some(next) = self.edges.iter().find_map(|e| match *e {
+            MazeEdge::Airship { from_world, to_world } if from_world == *spine.last()? => {
+                Some(to_world)
+            }
+            _ => None,
+        }) {
+            if spine.contains(&next) {
+                break;
+            }
+            spine.push(next);
+        }
+        spine
     }
 
     /// Whether two worlds share a Maze Lite group. Always true in the Full maze.
@@ -990,6 +1026,9 @@ pub(crate) struct GenReport {
     /// levels, forts and airships. Below
     /// [`CONTENT_FLOOR`] only when [`MAX_DEALS`] ran out.
     content: usize,
+    /// Maze Lite: the cheapest group of the kept deal, capped at
+    /// [`GROUP_FLOOR`]. Below it only when [`MAX_DEALS`] ran out.
+    weakest_group: u32,
     /// Fortresses moved into another world — see [`relocate`]. Empty when the
     /// spine-alone fallback fired.
     relocated: relocate::RelocateReport,
@@ -1014,6 +1053,10 @@ struct Deal {
     /// [`metrics::shortest_lower_bound`]: levels, forts and airships on the
     /// shortest route at least, or 0 when the castle was never reached.
     content: usize,
+    /// Maze Lite: the cheapest group's cost ([`metrics::group_costs`]), capped
+    /// at [`GROUP_FLOOR`] since a group past it is as good as any other. Always
+    /// [`GROUP_FLOOR`] in the Full maze, which leaves its ranking unchanged.
+    weakest_group: u32,
     state: GlobalState,
     /// The fixpoint this deal was judged on, kept so the winner does not have
     /// to be re-measured after the loop.
@@ -1024,9 +1067,10 @@ struct Deal {
 }
 
 impl Deal {
-    /// What the loop maximises: solvable first, then long.
-    fn rank(&self) -> (bool, usize) {
-        (self.solvable, self.content)
+    /// What the loop maximises: solvable first, then no group under the
+    /// floor, then long.
+    fn rank(&self) -> (bool, u32, usize) {
+        (self.solvable, self.weakest_group, self.content)
     }
 }
 
@@ -1095,7 +1139,16 @@ pub(crate) fn generate<R: Rng>(
         // `graph::PAD_WEIGHTS`.
 
         let spheres = state.spheres();
-        Deal { solvable: spheres.solvable, content: 0, state, spheres, fill, pads, relocated }
+        Deal {
+            solvable: spheres.solvable,
+            content: 0,
+            weakest_group: GROUP_FLOOR,
+            state,
+            spheres,
+            fill,
+            pads,
+            relocated,
+        }
     };
 
     // **The content floor.** Deal until the maze is long enough, keeping the
@@ -1117,12 +1170,20 @@ pub(crate) fn generate<R: Rng>(
     while deals < MAX_DEALS {
         deals += 1;
         let mut dealt = deal(rng);
-        dealt.content = metrics::shortest_lower_bound(&dealt.state).unwrap_or(0);
+        let bound = metrics::ShortestBound::new(&dealt.state);
+        dealt.content = bound.estimate(|_| false).unwrap_or(0);
+        if knobs.lite {
+            let costs = metrics::group_costs(&dealt.state, &bound);
+            // World 8's group is the last, and it is not floored: see GROUP_FLOOR.
+            let before_w8 = &costs[..costs.len().saturating_sub(1)];
+            dealt.weakest_group = before_w8.iter().copied().min().unwrap_or(0).min(GROUP_FLOOR);
+        }
         // Accept only a deal that is BOTH finishable and long enough. Ranking
         // solvability above length is what makes an unsolvable deal impossible
         // to keep while any solvable one has been seen — the fallback below is
         // then a genuine last resort rather than the only guard.
-        let accept = dealt.solvable && dealt.content >= CONTENT_FLOOR;
+        let accept =
+            dealt.solvable && dealt.content >= CONTENT_FLOOR && dealt.weakest_group >= GROUP_FLOOR;
         if best.as_ref().is_none_or(|seen| dealt.rank() > seen.rank()) {
             best = Some(dealt);
         }
@@ -1130,7 +1191,7 @@ pub(crate) fn generate<R: Rng>(
             break;
         }
     }
-    let Deal { content, mut state, mut spheres, fill, pads, mut relocated, .. } =
+    let Deal { content, weakest_group, mut state, mut spheres, fill, pads, mut relocated, .. } =
         best.expect("MAX_DEALS is non-zero, so at least one deal was kept");
 
     // Defence in depth, and the one guard this mode cannot do without.
@@ -1195,7 +1256,7 @@ pub(crate) fn generate<R: Rng>(
         spheres = state.spheres();
     }
 
-    (state, GenReport { spheres, fill, pads, sealable, deals, content, relocated })
+    (state, GenReport { spheres, fill, pads, sealable, deals, content, weakest_group, relocated })
 }
 
 /// Fold the maze's decisions back into the build, for the writer to write.

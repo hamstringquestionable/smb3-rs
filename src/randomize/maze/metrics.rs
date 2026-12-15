@@ -461,6 +461,39 @@ impl ShortestBound {
 }
 
 /// The floor's question for a finished maze: [`ShortestBound`] from scratch.
+// Reason: `generate` now prices a deal through a `ShortestBound` it keeps, so
+// Maze Lite's per-group floor can reuse it; this one-shot form is the
+// census's, and its only caller is there.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn shortest_lower_bound(state: &GlobalState) -> Option<usize> {
     ShortestBound::new(state).estimate(|_| false)
+}
+
+/// **The fewest levels each Maze Lite group asks for**, in play order: the
+/// [`ShortestBound`] depth at the group's exit (the airship of its last
+/// world, or the castle for World 8's) minus the depth at the exit before it.
+/// The airship is counted; the castle is not, since entering it is the win.
+///
+/// The whole-run floor cannot see a group that is nearly free: a pad and a
+/// pipe can put a group's exit airship in reach without a level, and the run
+/// stays long because the other groups make up the count. This is what
+/// [`super::GROUP_FLOOR`] reads. World 8's group is the last entry, which the floor skips. One more solve on the bound the whole-run
+/// floor already built.
+pub(crate) fn group_costs(state: &GlobalState, bound: &ShortestBound) -> Vec<u32> {
+    let depth = bound.depths();
+    let spine = state.spine();
+    let mut out = Vec::new();
+    let mut before = 0u32;
+    for (i, &w) in spine.iter().enumerate() {
+        let last = spine.get(i + 1).is_none_or(|&n| state.group[n] != state.group[w]);
+        if !last {
+            continue;
+        }
+        // A world's target is its airship, or the castle for the last.
+        let exit = (w, state.worlds[w].target.expect("a spine world has a target"));
+        let d = depth[bound.cell(exit)];
+        out.push(d.saturating_sub(before));
+        before = d;
+    }
+    out
 }
