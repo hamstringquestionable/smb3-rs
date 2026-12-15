@@ -45,7 +45,9 @@ use rand::seq::{IndexedRandom, SliceRandom};
 use super::super::rom_data::{self, Pos};
 use super::metrics::ShortestBound;
 use super::roles::{PadRole, WorldTerrain, classify};
+use super::walk::walk_maze;
 use super::{GlobalState, MazeEdge};
+use std::collections::HashSet;
 
 /// Global cap on telepads. Each pad TILE owns one arrival row, and there are
 /// `PORTAL_MAX` rows; a pair is two tiles, so this is **eight pairs**.
@@ -85,6 +87,11 @@ pub(crate) struct Knobs {
     /// The anchor pair's span along the airship chain: see [`ANCHOR_SPAN`].
     /// `None` deals no anchor, which only a census asks for.
     pub(crate) anchor_span: Option<usize>,
+    /// **Maze Lite**: pads, lock keys and relocated fortresses stay inside one
+    /// group of worlds (`lite::groups`). A player option, like `pad_jump_cap`.
+    /// Also keeps pads off the start side of each group's first world
+    /// ([`start_side_sites`]).
+    pub(crate) lite: bool,
 }
 
 impl Default for Knobs {
@@ -97,6 +104,7 @@ impl Default for Knobs {
             fort_distance_bias: 0.0,
             pad_jump_cap: PAD_JUMP_CAP,
             anchor_span: Some(ANCHOR_SPAN),
+            lite: false,
         }
     }
 }
@@ -167,8 +175,45 @@ fn span(a: Pos, b: Pos) -> usize {
 /// two at a time, as pairs.
 pub(crate) fn plan_pads<R: Rng>(state: &GlobalState, knobs: &Knobs, rng: &mut R) -> Vec<PlacedPad> {
     let terrain = classify_all(state);
-    let sites = claim_sites(state, &terrain, rng);
+    let forbidden = start_side_sites(state, &terrain, knobs);
+    let sites = claim_sites(state, &terrain, &forbidden, rng);
     pair_up(sites, state, knobs, rng)
+}
+
+/// Maze Lite: per world, the pad sites a
+/// group's **first** world reaches from its start tile without beating a level
+/// — every level and fortress a wall, every lock shut. A pad there is how a
+/// group is crossed with nothing played (start, pad, the partner world's
+/// airship), so the ordinary claims skip them. Empty for every other world, and
+/// for all of them in the Full maze.
+///
+/// A world whose start region is sealed still gets its hub pad there: the
+/// needy claims in [`claim_sites`] do not consult this.
+fn start_side_sites(
+    state: &GlobalState,
+    terrain: &[WorldTerrain],
+    knobs: &Knobs,
+) -> Vec<HashSet<Pos>> {
+    let mut out = vec![HashSet::new(); state.worlds.len()];
+    if !knobs.lite {
+        return out;
+    }
+    let spine = state.spine();
+    let shut = state.shut_locks(&HashSet::new());
+    for (i, &w) in spine.iter().enumerate() {
+        let entry = i == 0 || state.group[spine[i - 1]] != state.group[w];
+        let Some(start) = state.worlds[w].start.filter(|_| entry) else { continue };
+        let levels: HashSet<_> = state.worlds[w]
+            .slots
+            .iter()
+            .filter(|s| matches!(s.kind, super::SlotKind::Level | super::SlotKind::Fortress))
+            .map(|s| (w, s.pos))
+            .collect();
+        let grids = state.base_grids(&levels);
+        let reach = walk_maze(&state.view(&grids, &shut, &HashSet::new()), &[], (w, start));
+        out[w] = terrain[w].all_sites().into_iter().filter(|&p| reach.contains((w, p))).collect();
+    }
+    out
 }
 
 /// Sort every world's terrain into the pools the roles draw from.
@@ -186,7 +231,12 @@ fn classify_all(state: &GlobalState) -> Vec<WorldTerrain> {
 /// player carries on arrival gets a hub site before anything else claims one.
 /// The rest of the budget is dealt round-robin over a shuffled world order so
 /// no world is systematically starved.
-fn claim_sites<R: Rng>(state: &GlobalState, terrain: &[WorldTerrain], rng: &mut R) -> Vec<Site> {
+fn claim_sites<R: Rng>(
+    state: &GlobalState,
+    terrain: &[WorldTerrain],
+    forbidden: &[HashSet<Pos>],
+    rng: &mut R,
+) -> Vec<Site> {
     let mut out: Vec<Site> = Vec::new();
 
     let mut needy: Vec<usize> =
@@ -196,7 +246,7 @@ fn claim_sites<R: Rng>(state: &GlobalState, terrain: &[WorldTerrain], rng: &mut 
         if out.len() == PAD_BUDGET {
             break;
         }
-        if let Some(site) = claim_one(terrain, wi, PadRole::Hub, &out, rng) {
+        if let Some(site) = claim_one(terrain, wi, PadRole::Hub, &out, &HashSet::new(), rng) {
             out.push(site);
         }
     }
@@ -219,7 +269,7 @@ fn claim_sites<R: Rng>(state: &GlobalState, terrain: &[WorldTerrain], rng: &mut 
             // Shortcut is asked for first and falls back to Free, which is what
             // "a request, not a contract" means in code.
             let role = if rng.random_bool(0.5) { PadRole::Shortcut } else { PadRole::Free };
-            if let Some(site) = claim_one(terrain, wi, role, &out, rng) {
+            if let Some(site) = claim_one(terrain, wi, role, &out, &forbidden[wi], rng) {
                 out.push(site);
                 spent_this_round = true;
             }
@@ -267,6 +317,7 @@ fn claim_one<R: Rng>(
     world: usize,
     role: PadRole,
     claimed: &[Site],
+    forbidden: &HashSet<Pos>,
     rng: &mut R,
 ) -> Option<Site> {
     if claimed.iter().filter(|s| s.world == world).count() >= PADS_PER_WORLD_MAX {
@@ -278,6 +329,7 @@ fn claim_one<R: Rng>(
             .iter()
             .copied()
             .filter(|&p| !claimed.iter().any(|s| s.world == world && s.pos == p))
+            .filter(|p| !forbidden.contains(p))
             .filter(|&p| !in_valley(world, p) || p.1 <= VALLEY_PAD_LAST_COL)
             .collect()
     };
@@ -311,6 +363,16 @@ fn claim_one<R: Rng>(
 /// 39% / 43%), ~15 tiles a deal. A cycling deck of caps (12/10/8/6) measured
 /// the same and was not worth the machinery.
 pub(crate) const PAD_JUMP_CAP: u32 = 9;
+
+/// [`PAD_JUMP_CAP`] under Maze Lite, for Telepad Reach's Standard setting.
+///
+/// Inside a group a pad has nowhere far to reach, so the Full cap of 9 barely
+/// binds: over 200 Lite seeds (K=3, `maze_lite_census`) cap 9 and uncapped
+/// priced at median 21 levels each, which made the option a no-op. Cap 5 gives
+/// median 26 against uncapped's 21, so the two settings still feel different.
+/// Cap 3 went further (31) but dealt a pair fewer a seed and made the fill
+/// fall back more (12% against 10%).
+pub(crate) const LITE_PAD_JUMP_CAP: u32 = 5;
 
 /// The chance, per level past [`PAD_JUMP_CAP`], that a site with nothing in
 /// reach keeps its nearest partner anyway: one past keeps it this often, two
@@ -356,6 +418,7 @@ fn pair_up<R: Rng>(
     rng: &mut R,
 ) -> Vec<PlacedPad> {
     let spine_pos = spine_positions(state);
+    let group = state.group;
     // Depth is re-read after every pair: a new pad moves everything past it.
     let mut bound = ShortestBound::new(state);
     let mut depth = bound.depths();
@@ -371,6 +434,9 @@ fn pair_up<R: Rng>(
             let a = pool.remove(i);
             let far: Vec<usize> = (0..pool.len())
                 .filter(|&j| spine_pos[pool[j].world] == spine_pos[a.world] + span)
+                // Four worlds apart is always two Lite groups apart, so under
+                // Lite this finds nothing and no anchor is dealt.
+                .filter(|&j| group[pool[j].world] == group[a.world])
                 .collect();
             match far.choose(rng) {
                 Some(&j) => {
@@ -384,13 +450,13 @@ fn pair_up<R: Rng>(
             }
         }
     }
+    let places = Places { spine_pos, group };
     while let Some(a) = pool.pop() {
         let cross = rng.random_bool(knobs.foreign_landing_bias.clamp(0.0, 1.0));
         // No legal partner left: `a` is dropped rather than shipped pointing
         // nowhere.
         let depth_of = |s: &Site| depth[bound.cell((s.world, s.pos))];
-        let Some(i) =
-            choose_partner(&pool, &a, cross, knobs.pad_jump_cap, &depth_of, &spine_pos, rng)
+        let Some(i) = choose_partner(&pool, &a, cross, knobs.pad_jump_cap, &depth_of, &places, rng)
         else {
             continue;
         };
@@ -401,6 +467,13 @@ fn pair_up<R: Rng>(
         out.push(half(b, a));
     }
     out
+}
+
+/// Where each world sits, for pairing: its place on the airship chain and its
+/// Maze Lite group.
+struct Places {
+    spine_pos: [usize; 8],
+    group: [u8; 8],
 }
 
 /// Each world's place on the airship chain, followed from the start world. A
@@ -431,24 +504,28 @@ fn spine_positions(state: &GlobalState) -> [usize; 8] {
 /// first, then the rolled kind, then any; failing that, the nearest
 /// depth there is, on a [`PAD_JUMP_KEEP`] roll. `None` drops `a`.
 ///
-/// `spine_pos` is each world's place on the airship chain; "two away" is
-/// measured there, not in ROM order.
+/// `places` says where each world sits: "two away" is measured on the airship
+/// chain, not in ROM order, and a partner in another Lite group is never legal.
 fn choose_partner<R: Rng>(
     pool: &[Site],
     a: &Site,
     cross: bool,
     cap: u32,
     depth_of: &dyn Fn(&Site) -> u32,
-    spine_pos: &[usize; 8],
+    places: &Places,
     rng: &mut R,
 ) -> Option<usize> {
     // Every `pick` below takes this, the fallbacks included: they relax the
     // *preferences* (the rolled cross/local kind, then the jump), never
     // legality.
-    let legal = |b: &Site| b.world != a.world || span(a.pos, b.pos) >= SAME_WORLD_MIN_SPAN;
+    // Maze Lite's group rule is legality too: a pad never crosses a group.
+    let legal = |b: &Site| {
+        places.group[a.world] == places.group[b.world]
+            && (b.world != a.world || span(a.pos, b.pos) >= SAME_WORLD_MIN_SPAN)
+    };
     let short = |b: &Site| depth_of(a).abs_diff(depth_of(b)) <= cap;
     let kind = |b: &Site| (b.world != a.world) == cross;
-    let far = |b: &Site| spine_pos[a.world].abs_diff(spine_pos[b.world]) >= 2;
+    let far = |b: &Site| places.spine_pos[a.world].abs_diff(places.spine_pos[b.world]) >= 2;
     let pick = |f: &dyn Fn(&Site) -> bool, rng: &mut R| -> Option<usize> {
         let candidates: Vec<usize> =
             pool.iter().enumerate().filter(|(_, b)| f(b)).map(|(i, _)| i).collect();

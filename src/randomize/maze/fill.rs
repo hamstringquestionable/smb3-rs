@@ -104,7 +104,7 @@ pub(crate) struct FillReport {
 
     /// The constructive fill could not place every gate, so the swap search
     /// produced the assignment instead.
-    fell_back: bool,
+    pub(crate) fell_back: bool,
 }
 
 /// The fallback: permute the builder's assignment by swapping pairs.
@@ -174,6 +174,13 @@ fn swap_search<R: Rng>(
             let [a, b] = w else { continue };
             let (a, b) = (*a, *b);
             if state.locks[a].fort == state.locks[b].fort {
+                continue;
+            }
+            // Maze Lite: each lock must end up with a key of its own group.
+            let fits = |lock: usize, fort: Option<FortRef>| {
+                fort.is_none_or(|f| state.fort_group(f) == state.group[state.locks[lock].world])
+            };
+            if !fits(a, state.locks[b].fort) || !fits(b, state.locks[a].fort) {
                 continue;
             }
             report.proposed += 1;
@@ -486,9 +493,14 @@ fn constructive<R: Rng>(state: &mut GlobalState, knobs: &Knobs, rng: &mut R) -> 
             .filter(|f| open.contains(f) && !used.contains(f))
             .collect();
 
-        // A gate is on the frontier when the player can stand next to it.
+        // A gate is on the frontier when the player can stand next to it, and
+        // a key of its own Maze Lite group is in hand (always, in Full).
+        let keyable = |i: usize| {
+            available.iter().any(|&f| state.fort_group(f) == state.group[state.locks[i].world])
+        };
         let frontier: Vec<usize> = (0..state.locks.len())
             .filter(|&i| !assigned[i])
+            .filter(|&i| keyable(i))
             .filter(|&i| {
                 let l = &state.locks[i];
                 neighbours(&bases[l.world], l.pos).any(|p| reach.contains((l.world, p)))
@@ -522,7 +534,10 @@ fn constructive<R: Rng>(state: &mut GlobalState, knobs: &Knobs, rng: &mut R) -> 
         // enough that 82% of seeds ended up trapped and fell back, which is the
         // whole fill wasted. It is a repair, not a constraint: see
         // [`repair_start_regions`].
-        let pick = ranked_keys(state.locks[li].world, &available, knobs, rng)[0];
+        let lock_group = state.group[state.locks[li].world];
+        let in_group: Vec<FortRef> =
+            available.iter().copied().filter(|&f| state.fort_group(f) == lock_group).collect();
+        let pick = ranked_keys(state.locks[li].world, &in_group, knobs, rng)[0];
         state.locks[li].fort = Some(pick);
         used.insert(pick);
         assigned[li] = true;

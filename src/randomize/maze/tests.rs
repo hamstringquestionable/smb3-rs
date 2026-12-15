@@ -3844,3 +3844,470 @@ fn pad_rule_census() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Maze Lite
+// ---------------------------------------------------------------------------
+
+/// **Under Maze Lite nothing crosses a group but the airship.** Every pad joins
+/// two worlds of one group, and every lock is opened by a fortress of its own
+/// group — read off the finished state, after relocation and the fill, so a
+/// fortress that moved is judged where it ended up. The maze must still be
+/// finishable.
+///
+/// Spines are shuffled the way `world_order` shuffles them, so Grass Land
+/// lands at every spine position across the seeds and each grouping shape is
+/// exercised.
+#[test]
+fn maze_lite_never_crosses_a_group() {
+    let Some(raw) = load_rom() else { return };
+    // As the pipeline deals it: Lite, at Telepad Reach's Standard.
+    let knobs =
+        Knobs { lite: true, pad_jump_cap: super::graph::LITE_PAD_JUMP_CAP, ..Knobs::default() };
+    let mut exiled = 0usize;
+    for seed in 0..census_seeds(8) {
+        let (_, result) = census_build(&raw, seed);
+        let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x117E);
+        let mut spine: Vec<usize> = (0..7).collect();
+        spine.shuffle(&mut rng);
+        spine.push(7);
+        let group = super::lite::groups(&spine);
+
+        let (state, report) = super::generate(
+            &result,
+            &spine,
+            super::DEFAULT_WANDS_REQUIRED,
+            &knobs,
+            SEALABLE_NEEDED,
+            &mut rng,
+        );
+        assert!(
+            report.spheres.solvable,
+            "seed {seed} spine {spine:?}: unwinnable\n{}",
+            report.spheres.spoiler()
+        );
+        for (from, to) in state.pad_edges() {
+            assert_eq!(
+                group[from.0], group[to.0],
+                "seed {seed} spine {spine:?}: pad {from:?} -> {to:?} crosses a group"
+            );
+        }
+        // World 8 keeps at least two fortresses however many moved out.
+        let w8_forts = state.worlds[rom_data::W8_IDX]
+            .slots
+            .iter()
+            .filter(|s| s.kind == SlotKind::Fortress)
+            .count();
+        assert!(w8_forts >= 2, "seed {seed}: World 8 kept only {w8_forts} fortresses");
+        assert_eq!(state.exiles.len(), report.relocated.w8_out.len(), "seed {seed}");
+        exiled += state.exiles.len();
+        for lock in &state.locks {
+            if let Some(f) = lock.fort {
+                // A World 8 fortress moved out opens a World 8 lock, and its
+                // group says so: `fort_group`, not the world it now sits in.
+                if state.exiles.contains(&f) {
+                    assert_eq!(
+                        lock.world,
+                        rom_data::W8_IDX,
+                        "seed {seed}: an exile opens W{}",
+                        lock.world + 1
+                    );
+                }
+                assert_eq!(
+                    state.fort_group(f),
+                    group[lock.world],
+                    "seed {seed} spine {spine:?}: lock in W{} opened by a fort in W{}",
+                    lock.world + 1,
+                    f.world + 1
+                );
+            }
+        }
+    }
+    eprintln!("  {exiled} World 8 fortresses moved out over the run");
+    assert!(exiled > 0, "no World 8 fortress ever moved out, so this proved nothing about exiles");
+}
+
+/// **Maze Lite against Full, over the same seeds and spines**, at both
+/// Telepad Reach settings.
+///
+/// Per arm: how often the floors redealt, how often the key fill fell back to
+/// the swap search, how often every deal was unsolvable (the spine-alone
+/// fallback), the shortest-route bound the kept deal priced at, the time a
+/// seed, and — for Lite — how often a group before World 8 shipped at 3 levels
+/// or fewer, or at only its airship. No target numbers: it is read as deltas
+/// against the Full arm. `MAZE_GENERATE=1` runs it on generated maps.
+///
+/// The figures that chose the Lite rules (cap 5, the per-group floor, the
+/// entry-pad rule) are in `docs/world_maze_design.md`, "Maze Lite"; the arms
+/// that lost were removed with their knobs.
+///
+/// ```sh
+/// CENSUS_SEEDS=200 cargo test --release --lib maze_lite_census \
+///     -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn maze_lite_census() {
+    use super::graph::LITE_PAD_JUMP_CAP;
+    use super::metrics::{ShortestBound, group_costs};
+    let Some(raw) = load_rom() else { return };
+    let seeds = census_seeds(50);
+    let lite = |cap| Knobs { lite: true, pad_jump_cap: cap, ..Knobs::default() };
+    let arms: Vec<(String, Knobs)> = vec![
+        ("Full, standard".into(), Knobs::default()),
+        ("Full, uncapped".into(), Knobs { pad_jump_cap: u32::MAX, ..Knobs::default() }),
+        ("Lite, standard".into(), lite(LITE_PAD_JUMP_CAP)),
+        ("Lite, uncapped".into(), lite(u32::MAX)),
+    ];
+    // Builds are the slow part and do not depend on the arm, so build once.
+    let builds: Vec<(BuildResult, Vec<usize>)> = (0..seeds)
+        .map(|seed| {
+            let (_, result) = census_build(&raw, seed);
+            let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x117E);
+            let mut spine: Vec<usize> = (0..7).collect();
+            spine.shuffle(&mut rng);
+            spine.push(7);
+            (result, spine)
+        })
+        .collect();
+
+    eprintln!("\n=== Maze Lite census, {seeds} seeds, K=3, shuffled spines ===");
+    eprintln!(
+        "{:<22} {:>8} {:>7} {:>8} {:>8} {:>6} {:>6} {:>6} {:>6} {:>6}",
+        "arm", "redealt", "deals", "fill-fb", "spine-fb", "min", "p10", "med", "mean", "pairs"
+    );
+    for (name, knobs) in &arms {
+        let (mut redealt, mut deals, mut fill_fb, mut spine_fb, mut pairs) = (0, 0, 0, 0, 0);
+        // Deals that ran out (all eight dealt, group floor still unmet), and time.
+        let (mut ran_out, mut short_group) = (0usize, 0usize);
+        // Shipped groups before World 8, measured whatever the floor asked:
+        // seeds with one at 3 levels or fewer, and with one at just its airship.
+        let (mut any_le3, mut any_le1) = (0usize, 0usize);
+        let started = std::time::Instant::now();
+        // Locks opened from another world, split by whether the fill fell back.
+        let (mut cross_built, mut cross_fb) = (Vec::new(), Vec::new());
+        let mut content: Vec<usize> = Vec::new();
+        for (seed, (result, spine)) in builds.iter().enumerate() {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed as u64 ^ 0x5EED_1234);
+            let (state, report) =
+                super::generate(result, spine, 3, knobs, SEALABLE_NEEDED, &mut rng);
+            redealt += usize::from(report.deals > 1);
+            ran_out += usize::from(report.deals == super::MAX_DEALS);
+            short_group += usize::from(report.group_shortfall > 0);
+            deals += report.deals;
+            fill_fb += usize::from(report.fill.fell_back);
+            if report.fill.fell_back { &mut cross_fb } else { &mut cross_built }
+                .push(report.fill.foreign_locks);
+            // The spine-alone fallback ships no pads at all.
+            spine_fb += usize::from(state.pad_edges().is_empty());
+            pairs += state.pad_edges().len() / 2;
+            if knobs.lite {
+                let costs = group_costs(&state, &ShortestBound::new(&state));
+                let before_w8 = &costs[..costs.len().saturating_sub(1)];
+                any_le3 += usize::from(before_w8.iter().any(|&(c, _)| c <= 3));
+                any_le1 += usize::from(before_w8.iter().any(|&(c, _)| c <= 1));
+            }
+            content.push(report.content);
+        }
+        content.sort_unstable();
+        let n = content.len().max(1);
+        let pct = |x: usize| 100.0 * x as f64 / n as f64;
+        eprintln!(
+            "{name:<22} {:>7.0}% {:>7.2} {:>7.0}% {:>7.0}% {:>6} {:>6} {:>6} {:>6.1} {:>6.2}",
+            pct(redealt),
+            deals as f64 / n as f64,
+            pct(fill_fb),
+            pct(spine_fb),
+            content[0],
+            content[n / 10],
+            content[n / 2],
+            content.iter().sum::<usize>() as f64 / n as f64,
+            pairs as f64 / n as f64,
+        );
+        let avg = |v: &[usize]| v.iter().sum::<usize>() as f64 / v.len().max(1) as f64;
+        eprintln!(
+            "    all {} deals used: {:.0}%; shipped short of the group floor: {:.0}%; {:.1} ms a seed",
+            super::MAX_DEALS,
+            pct(ran_out),
+            pct(short_group),
+            started.elapsed().as_secs_f64() * 1000.0 / n as f64,
+        );
+        if knobs.lite {
+            eprintln!(
+                "    seeds with a group before W8 at <=3 levels: {:.0}%; at only its airship: {:.0}%",
+                pct(any_le3),
+                pct(any_le1)
+            );
+        }
+        eprintln!(
+            "    cross-world locks: {:.1} when the fill built it, {:.1} when it fell back",
+            avg(&cross_built),
+            avg(&cross_fb)
+        );
+    }
+    eprintln!("  min/p10/med/mean = shortest-route bound of the kept deal, in levels");
+}
+
+/// **How many levels each Maze Lite group asks for**, by itself: the shortest
+/// route's cost from the group's entry to its exit airship (the airship
+/// counted), as [`super::metrics::ShortestBound::depths`] prices it. The
+/// content floor only bounds the whole run, so this is where a group that is
+/// nearly free (pad, pipe, airship) shows up.
+///
+/// ```sh
+/// CENSUS_SEEDS=200 cargo test --release --lib maze_lite_group_census \
+///     -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn maze_lite_group_census() {
+    use super::graph::LITE_PAD_JUMP_CAP;
+    use super::metrics::ShortestBound;
+    let Some(raw) = load_rom() else { return };
+    let seeds = census_seeds(50);
+    let knobs = Knobs { lite: true, pad_jump_cap: LITE_PAD_JUMP_CAP, ..Knobs::default() };
+    // Per group position (1st, 2nd, 3rd, then World 8): every seed's cost.
+    let mut costs: Vec<Vec<u32>> = vec![Vec::new(); 4];
+    for seed in 0..seeds {
+        let (_, result) = census_build(&raw, seed);
+        let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x117E);
+        let mut spine: Vec<usize> = (0..7).collect();
+        spine.shuffle(&mut rng);
+        spine.push(7);
+        let group = super::lite::groups(&spine);
+        let (state, _) = super::generate(&result, &spine, 3, &knobs, SEALABLE_NEEDED, &mut rng);
+        let bound = ShortestBound::new(&state);
+        let depth = bound.depths();
+        // Each group's exit: the airship of its last spine world, or the
+        // castle for World 8.
+        let mut exits: Vec<MazePos> = Vec::new();
+        for (i, &w) in spine.iter().enumerate() {
+            let last_of_group = spine.get(i + 1).is_none_or(|&n| group[n] != group[w]);
+            if last_of_group {
+                let target = state.worlds[w].target.expect("a spine world has a target");
+                exits.push((w, target));
+            }
+        }
+        let mut before = 0u32;
+        for (g, exit) in exits.iter().enumerate() {
+            let d = depth[bound.cell(*exit)];
+            costs[g.min(3)].push(d.saturating_sub(before));
+            before = d;
+        }
+    }
+    eprintln!("\n=== Maze Lite, levels per group (airship counted), {seeds} seeds, K=3 ===");
+    eprintln!(
+        "{:<10} {:>5} {:>5} {:>5} {:>6} {:>8} {:>8}",
+        "group", "min", "p10", "med", "mean", "<=1", "<=3"
+    );
+    for (g, v) in costs.iter_mut().enumerate() {
+        v.sort_unstable();
+        let n = v.len().max(1);
+        let share = |k: u32| 100.0 * v.iter().filter(|&&c| c <= k).count() as f64 / n as f64;
+        eprintln!(
+            "{:<10} {:>5} {:>5} {:>5} {:>6.1} {:>7.0}% {:>7.0}%",
+            ["1st", "2nd", "3rd", "World 8"][g],
+            v[0],
+            v[n / 10],
+            v[n / 2],
+            v.iter().map(|&c| c as f64).sum::<f64>() / n as f64,
+            share(1),
+            share(3),
+        );
+    }
+    eprintln!("  <=1 = the group's airship and nothing else");
+}
+
+/// One real seed's per-group costs, through the shipping pipeline: the
+/// [`maze_lite_group_census`] figure for a seed a player reported.
+///
+/// ```sh
+/// LITE_FLAGS=SMB3R-... LITE_SEED=4242 cargo test --release --lib \
+///     maze_lite_seed_groups -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn maze_lite_seed_groups() {
+    use super::metrics::ShortestBound;
+    let Ok(key) = std::env::var("LITE_FLAGS") else { return };
+    let seed: u64 = std::env::var("LITE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let options = crate::Options::from_flag_key(&key).expect("LITE_FLAGS decodes");
+    let bytes = std::fs::read("roms/Super Mario Bros. 3 (USA) (Rev 1).nes").unwrap();
+    crate::randomize_rom_with_overworld_capture(&bytes, seed, &options, None)
+        .expect("the pipeline runs");
+    let state = super::LAST_MAZE.with(|s| s.borrow_mut().take()).expect("a maze ran");
+    // The spine, followed from the start along the airship edges.
+    let mut spine = vec![state.start.0];
+    while let Some(next) = state.edges.iter().find_map(|e| match *e {
+        MazeEdge::Airship { from_world, to_world } if from_world == *spine.last()? => {
+            Some(to_world)
+        }
+        _ => None,
+    }) {
+        spine.push(next);
+    }
+    let bound = ShortestBound::new(&state);
+    let depth = bound.depths();
+    let mut before = 0u32;
+    for (i, &w) in spine.iter().enumerate() {
+        let d = depth[bound.cell((w, state.worlds[w].target.expect("target")))];
+        let last = spine.get(i + 1).is_none_or(|&n| state.group[n] != state.group[w]);
+        eprintln!(
+            "  spine {} = internal W{} group {}: depth at its airship/castle {d}{}",
+            i + 1,
+            w + 1,
+            state.group[w],
+            if last {
+                format!("   <- group exit, cost {}", d.saturating_sub(before))
+            } else {
+                String::new()
+            }
+        );
+        if last {
+            before = d;
+        }
+    }
+    for (from, to) in state.pad_edges().iter().filter(|(a, b)| a < b) {
+        eprintln!("  pad W{} {:?} <-> W{} {:?}", from.0 + 1, from.1, to.0 + 1, to.1);
+    }
+    for f in &state.exiles {
+        let pos = state.worlds[f.world]
+            .slots
+            .iter()
+            .find(|s| s.kind == SlotKind::Fortress && s.section == f.section)
+            .map(|s| s.pos);
+        eprintln!("  World 8 fortress moved to internal W{} at {pos:?}", f.world + 1);
+    }
+}
+
+/// [`maze_lite_group_census`] through the shipping pipeline: `LITE_FLAGS` over
+/// `CENSUS_SEEDS` seeds, so a difference from the harness's maps shows.
+#[test]
+#[ignore]
+fn maze_lite_pipeline_group_census() {
+    use super::metrics::ShortestBound;
+    let Ok(key) = std::env::var("LITE_FLAGS") else { return };
+    let options = crate::Options::from_flag_key(&key).expect("LITE_FLAGS decodes");
+    let bytes = std::fs::read("roms/Super Mario Bros. 3 (USA) (Rev 1).nes").unwrap();
+    let seeds = census_seeds(50);
+    let mut costs: Vec<Vec<u32>> = vec![Vec::new(); 4];
+    let mut cheap: Vec<u64> = Vec::new();
+    for seed in 0..seeds {
+        crate::randomize_rom_with_overworld_capture(&bytes, seed, &options, None)
+            .expect("the pipeline runs");
+        let state = super::LAST_MAZE.with(|s| s.borrow_mut().take()).expect("a maze ran");
+        let mut spine = vec![state.start.0];
+        while let Some(next) = state.edges.iter().find_map(|e| match *e {
+            MazeEdge::Airship { from_world, to_world } if from_world == *spine.last()? => {
+                Some(to_world)
+            }
+            _ => None,
+        }) {
+            spine.push(next);
+        }
+        let bound = ShortestBound::new(&state);
+        let depth = bound.depths();
+        let (mut before, mut g) = (0u32, 0usize);
+        for (i, &w) in spine.iter().enumerate() {
+            if spine.get(i + 1).is_none_or(|&n| state.group[n] != state.group[w]) {
+                let d = depth[bound.cell((w, state.worlds[w].target.expect("target")))];
+                let cost = d.saturating_sub(before);
+                if g < 3 && cost <= 1 {
+                    cheap.push(seed);
+                }
+                costs[g.min(3)].push(cost);
+                before = d;
+                g += 1;
+            }
+        }
+    }
+    eprintln!("\n=== Maze Lite through the pipeline, {seeds} seeds, {key} ===");
+    eprintln!(
+        "{:<10} {:>5} {:>5} {:>5} {:>6} {:>8} {:>8}",
+        "group", "min", "p10", "med", "mean", "<=1", "<=3"
+    );
+    for (g, v) in costs.iter_mut().enumerate() {
+        v.sort_unstable();
+        let n = v.len().max(1);
+        let share = |k: u32| 100.0 * v.iter().filter(|&&c| c <= k).count() as f64 / n as f64;
+        eprintln!(
+            "{:<10} {:>5} {:>5} {:>5} {:>6.1} {:>7.0}% {:>7.0}%",
+            ["1st", "2nd", "3rd", "World 8"][g],
+            v[0],
+            v[n / 10],
+            v[n / 2],
+            v.iter().map(|&c| c as f64).sum::<f64>() / n as f64,
+            share(1),
+            share(3),
+        );
+    }
+    eprintln!("  seeds with a group 1-3 costing only its airship: {cheap:?}");
+}
+
+/// **Item gates and group costs through the pipeline**, Full against Lite, on
+/// vanilla and generated maps. Per arm: how many item gates a seed installs,
+/// how many key placement had to drop (no reachable site), and how cheap
+/// each Lite group comes out. Starts from `LITE_FLAGS` (default: a plain maze
+/// key) with Item Gates forced on.
+///
+/// ```sh
+/// CENSUS_SEEDS=100 cargo test --release --lib maze_item_gate_census \
+///     -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn maze_item_gate_census() {
+    use super::metrics::{ShortestBound, group_costs};
+    let Some(_) = load_rom() else { return };
+    let bytes = std::fs::read("roms/Super Mario Bros. 3 (USA) (Rev 1).nes").unwrap();
+    let key = std::env::var("LITE_FLAGS")
+        .unwrap_or_else(|_| "SMB3R-3QQFQHRF000525AG00X000200R080".to_string());
+    let mut base = crate::Options::from_flag_key(&key).expect("LITE_FLAGS decodes");
+    base.item_gates = true;
+    let seeds = census_seeds(50);
+    eprintln!("\n=== item gates + group costs through the pipeline, {seeds} seeds ===");
+    eprintln!(
+        "{:<20} {:>9} {:>9} {:>13} {:>10} {:>10} {:>10} {:>10}",
+        "arm", "gates", "dropped", "seeds w/drop", "g1<=3", "g2<=3", "g3<=3", "W8<=3"
+    );
+    for (name, lite, generated) in [
+        ("Full, vanilla", false, false),
+        ("Lite, vanilla", true, false),
+        ("Full, generated", false, true),
+        ("Lite, generated", true, true),
+    ] {
+        let mut options = base.clone();
+        options.maze_lite = lite;
+        options.generated_overworld = generated;
+        let (mut installed, mut dropped, mut with_drop) = (0usize, 0usize, 0usize);
+        let mut short = [0usize; 4];
+        for seed in 0..seeds {
+            crate::randomize_rom_with_overworld_capture(&bytes, seed, &options, None)
+                .expect("the pipeline runs");
+            let (i, d) = super::LAST_GATES.take().expect("item gates ran");
+            installed += i;
+            dropped += d;
+            with_drop += usize::from(d > 0);
+            let state = super::LAST_MAZE.with(|s| s.borrow_mut().take()).expect("a maze ran");
+            if lite {
+                let bound = ShortestBound::new(&state);
+                for (g, (c, _)) in group_costs(&state, &bound).into_iter().enumerate() {
+                    short[g.min(3)] += usize::from(c <= 3);
+                }
+            }
+        }
+        let pct = |x: usize| 100.0 * x as f64 / seeds.max(1) as f64;
+        let groups = |g: usize| if lite { format!("{:.0}%", pct(short[g])) } else { "-".into() };
+        eprintln!(
+            "{name:<20} {:>9.2} {:>9.2} {:>12.0}% {:>10} {:>10} {:>10} {:>10}",
+            installed as f64 / seeds as f64,
+            dropped as f64 / seeds as f64,
+            pct(with_drop),
+            groups(0),
+            groups(1),
+            groups(2),
+            groups(3),
+        );
+    }
+    eprintln!("  gates/dropped = per seed; gN<=3 = seeds whose Nth group costs 3 levels or fewer");
+}

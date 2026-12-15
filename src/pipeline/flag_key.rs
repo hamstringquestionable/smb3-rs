@@ -524,9 +524,13 @@ mod payload {
         /// Written verbatim, like `item_gates`: the pipeline is what ignores it
         /// when neither Wild Suit Blocks nor Big ? Blocks is on.
         pub(super) special_suits: B4,
+        /// Maze Lite. Appended and false by default, so every maze key minted
+        /// before it existed still means Full. Written verbatim, like
+        /// `item_gates`; the maze is the only reader.
+        pub(super) maze_lite: bool,
 
         // --- Reserve ---
-        // 113 bits. Adding an option is: declare it immediately above this
+        // 112 bits. Adding an option is: declare it immediately above this
         // block, then take the same number of bits off the reserve. An older key
         // simply has those bits zero, which is "off" for a bool and the default
         // for every enum here, so it stays a correct key for the settings it
@@ -537,7 +541,7 @@ mod payload {
         // satisfied` against the struct. It means the widths no longer add up to
         // `bytes * 8`, nothing more.
         #[skip]
-        __: B113,
+        __: B112,
     }
 }
 
@@ -589,6 +593,7 @@ impl Options {
             starting_lives, world_count, world_maze, maze_wands, maze_wands_min, maze_wands_max, hints, item_gates,
             mariomon, water_stomp, generated_overworld, uncapped_pad_jumps,
             hidden_worlds,
+            maze_lite,
             powerup_locations,
             boom_boom_room,
             faster_arrow_lifts,
@@ -699,6 +704,7 @@ impl Options {
             })
             .with_maze_wandom(wandom)
             .with_hidden_worlds(*hidden_worlds)
+            .with_maze_lite(*maze_lite)
             .with_powerup_locations(*powerup_locations)
             .with_boom_boom_room(*boom_boom_room)
             .with_slow_arrow_lifts(!*faster_arrow_lifts)
@@ -839,6 +845,7 @@ impl Options {
             },
             item_gates: f.item_gates(),
             hidden_worlds: f.hidden_worlds(),
+            maze_lite: f.maze_lite(),
             powerup_locations: f.powerup_locations(),
             boom_boom_room: f.boom_boom_room(),
             faster_arrow_lifts: !f.slow_arrow_lifts(),

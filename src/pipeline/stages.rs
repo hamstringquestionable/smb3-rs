@@ -642,9 +642,12 @@ pub(super) fn maze_model(
                 // become the norm. See `Options::uncapped_pad_jumps`.
                 pad_jump_cap: if options.uncapped_pad_jumps {
                     u32::MAX
+                } else if options.maze_lite {
+                    randomize::maze::graph::LITE_PAD_JUMP_CAP
                 } else {
                     randomize::maze::graph::PAD_JUMP_CAP
                 },
+                lite: options.maze_lite,
                 ..Default::default()
             },
             // The writer needs one fortress slot it can park a secret-exit
@@ -685,7 +688,13 @@ pub(super) fn maze_model(
         if run.item_gates {
             state.install_item_gates();
             let sites = randomize::maze::key_sites::sites(rom, build, &state);
-            randomize::maze::key_placement::place(rom, build, &mut state, sites, rng);
+            #[cfg(test)]
+            let installed = state.gates.len();
+            let _placement =
+                randomize::maze::key_placement::place(rom, build, &mut state, sites, rng);
+            // Test builds only: the item-gate census reads what was dropped.
+            #[cfg(test)]
+            randomize::maze::LAST_GATES.set(Some((installed, _placement.dropped_count())));
         }
         // Per-target, because the ROM side cannot be generic — each target is a
         // different patch. The irrefutable `let` is the enforcement: add a
