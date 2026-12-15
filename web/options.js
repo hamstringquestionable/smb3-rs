@@ -545,7 +545,7 @@ export const SCHEMA = [
 		group: "maze", inFlagKey: true },
 	{ id: "maze_lite", type: "bool", default: false,
 		label: "Maze Size", pills: ["Full", "Lite"],
-		tip: "Full: warp pads and locks can join any two worlds. Lite: the worlds come in small groups, mostly pairs, with World 8 on its own. Pads and locks only join worlds in the same group, and the airship out of a group's last world is the only way on to the next. With Lite, 3 wands are free: you beat those airships on the way anyway.",
+		tip: "Full: warp pads and locks can join any two worlds. Lite: the worlds come in small groups, mostly pairs, and World 8 stands alone. Pads and locks stay inside a group, and a group's last airship is the only way on. A World 8 fortress or two may turn up early in another world.",
 		icon: MAZE_TILES,
 		group: "maze", inFlagKey: true,
 		mode: "maze" },
@@ -556,6 +556,7 @@ export const SCHEMA = [
 			.concat([{ value: 8, label: "?" }]),
 		default: 3,
 		label: "Wands To Enter", flavorWhen: { value: 8, text: "Wandom" },
+		noteWhen: { option: "maze_lite", value: true, text: "Lite: 0-3 play the same" },
 		tip: "Wands needed before Bowser's castle will open. Fewer is a shorter game; 0 lets you walk straight in if you find a way there. ? picks a secret number, from 2 to 6 unless you change it: with ? lit, click a number to set the lowest it can be, then another to set the highest. Picking the same number twice makes it a fixed count instead. Beat the obelisk level, somewhere early in the maze, to find out what it is.",
 		icon: WANDS,
 		group: "maze", inFlagKey: true,
@@ -1613,6 +1614,19 @@ const BOOL_OPTIONS = [
 	{ value: "on", label: "On" },
 ];
 
+// A row's `noteWhen: { option, value, text }` badge: shown only while ANOTHER
+// option holds `value` (see `applyPillFlavors`) — a fact about this row that
+// only holds under that setting, like the wand count under Maze Lite. Same
+// amber badge as `warnWhenOn`, which is keyed to the row's own value instead.
+function noteBadge(entry) {
+	if (!entry.noteWhen) return null;
+	const host = SCHEMA.find(s => s.id === entry.noteWhen.option);
+	return el("span", {
+		class: "opt-badge", id: `${domId(entry.id)}-note`,
+		hidden: !host || host.default !== entry.noteWhen.value,
+	}, entry.noteWhen.text);
+}
+
 function renderBool(entry) {
 	const wrap = el("label", { class: "select-label bool-row" + (entry.indent ? " sub-options" : "") });
 	const icon = iconCanvas(entry);
@@ -1623,6 +1637,8 @@ function renderBool(entry) {
 	}
 	const btn = tipBtn(entry);
 	if (btn) wrap.appendChild(btn);
+	const note = noteBadge(entry);
+	if (note) wrap.appendChild(note);
 	if (entry.warnWhenOn) {
 		// The maze's amber badge: a warning about the choice, not a joke.
 		// Shown only while it applies (see `applyPillFlavors`).
@@ -1667,6 +1683,8 @@ function renderTri(entry) {
 	}
 	const btn = tipBtn(entry);
 	if (btn) wrap.appendChild(btn);
+	const note = noteBadge(entry);
+	if (note) wrap.appendChild(note);
 	const group = el("div", { class: "pill-group" });
 	for (const opt of entry.options) {
 		const inputId = `${domId(entry.id)}-${opt.value}`;
@@ -2244,7 +2262,8 @@ export function applyEnabledWhen() {
 }
 
 // A pill's `flavorWhenOn` shows while the pill is lit, and a row's
-// `flavorWhen` while its one value is picked. A row's `warnWhenOn`
+// `flavorWhen` while its one value is picked. A row's `noteWhen` shows while
+// the option it names holds its value. A row's `warnWhenOn`
 // shows while the row is on and, with `warnWithVisualPatch`, only while one of
 // those re-skins is picked. The visual-patch radio is app.js's, so app.js calls
 // this when it changes.
@@ -2259,6 +2278,11 @@ export function applyPillFlavors() {
 		if (entry.flavorWhenOn) {
 			const span = document.getElementById(`${domId(entry.id)}-flavor`);
 			if (span) span.hidden = !readValue(entry);
+		}
+		if (entry.noteWhen) {
+			const span = document.getElementById(`${domId(entry.id)}-note`);
+			const host = SCHEMA.find(s => s.id === entry.noteWhen.option);
+			if (span) span.hidden = !host || readValue(host) !== entry.noteWhen.value;
 		}
 		if (entry.warnWhenOn) {
 			const span = document.getElementById(`${domId(entry.id)}-warn`);
