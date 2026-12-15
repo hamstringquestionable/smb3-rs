@@ -52,10 +52,17 @@ fn normalized(mut o: Options) -> Options {
 fn w7f1_block_is_always_a_flight_suit() {
     let Some(base) = make_test_rom() else { return };
 
-    for shuffle_rooms in [false, true] {
+    // And with the Shell Suit on, which turns the Big ? Mushroom box into the
+    // Shell box: it must never be the one 7-F1's room ends up holding.
+    for (shuffle_rooms, special_suits) in [
+        (false, crate::SpecialSuits::Off),
+        (true, crate::SpecialSuits::Off),
+        (true, crate::SpecialSuits::Shell),
+    ] {
         let mut opts = test_options();
         opts.big_q_blocks = true;
         opts.shuffle_big_q_rooms = shuffle_rooms;
+        opts.special_suits = special_suits;
 
         for seed in 1..=40u64 {
             let mut rom = base.clone();
@@ -154,6 +161,9 @@ fn audit_options() -> Options {
         // Wandom, the setting that writes the most: the hidden readout and
         // the on-clear routine are its own allocations.
         maze_wands: crate::MAZE_WANDS_WANDOM,
+        // Wild, so the Shell Suit's allocations are written whatever Big ?
+        // Blocks says; Wild writes every allocation On does.
+        suit_blocks: SuitBlocks::Wild,
         ..all_on_options()
     }
 }
@@ -1153,6 +1163,7 @@ fn all_off_options() -> Options {
     Options {
         tricky_spots: false,
         suit_blocks: SuitBlocks::Off,
+        special_suits: crate::SpecialSuits::Off,
         // Not "off": with the maze off this option is inert, and the key
         // normalizes it to the default the way it does maze_wands. Claiming
         // Off here would fail the round trip against a decoder that
@@ -1250,6 +1261,7 @@ fn all_on_options() -> Options {
     Options {
         tricky_spots: true,
         suit_blocks: SuitBlocks::On,
+        special_suits: crate::SpecialSuits::Shell,
         hints: crate::HintMode::default(),
         limit_hazards: HazardLimit::All,
         friendlier_levels: true,
@@ -2912,22 +2924,43 @@ fn frog_softlocks_land_with_all_on() {
 }
 
 /// Wild Suit Blocks through the whole pipeline, with and without Modern
-/// Power-ups and Poison Mushroom: it builds, and the frog fixes still land.
+/// Power-ups, Poison Mushroom and the Shell Suit: it builds, the frog fixes
+/// still land, and the Shell Suit's hooks land exactly when it is on.
 #[test]
 fn wild_suit_blocks_build_with_their_neighbours() {
     for modern_powerups in [false, true] {
+        for special_suits in [crate::SpecialSuits::Off, crate::SpecialSuits::Shell] {
+            let Some(mut rom) = make_test_rom() else { return };
+            let o = Options {
+                suit_blocks: SuitBlocks::Wild,
+                special_suits,
+                modern_powerups,
+                poison_mushrooms: true,
+                ..all_on_options()
+            };
+            randomize(&mut rom, 7, &o);
+            assert!(
+                crate::randomize::items::frog_softlocks::all_applied(&rom),
+                "modern {modern_powerups}: a frog softlock fix did not land"
+            );
+            let shell = crate::randomize::items::shell_suit::installed(&rom);
+            assert_eq!(shell, special_suits == crate::SpecialSuits::Shell, "{special_suits:?}");
+        }
+    }
+}
+
+/// Special Suits needs something to hand the Shell out: Wild Suit Blocks or
+/// Big ? Blocks. All-on asks for the Shell with Suit Blocks On, so Big ?
+/// Blocks alone decides it.
+#[test]
+fn the_shell_suit_needs_wild_or_big_q_blocks() {
+    for big_q_blocks in [false, true] {
         let Some(mut rom) = make_test_rom() else { return };
-        let o = Options {
-            suit_blocks: SuitBlocks::Wild,
-            modern_powerups,
-            poison_mushrooms: true,
-            ..all_on_options()
-        };
-        randomize(&mut rom, 7, &o);
-        assert!(
-            crate::randomize::items::frog_softlocks::all_applied(&rom),
-            "modern {modern_powerups}: a frog softlock fix did not land"
-        );
+        let o = Options { big_q_blocks, ..all_on_options() };
+        assert_eq!((o.suit_blocks, o.special_suits), (SuitBlocks::On, crate::SpecialSuits::Shell));
+        randomize(&mut rom, 3, &o);
+        let installed = crate::randomize::items::shell_suit::installed(&rom);
+        assert_eq!(installed, big_q_blocks, "big_q_blocks {big_q_blocks}");
     }
 }
 

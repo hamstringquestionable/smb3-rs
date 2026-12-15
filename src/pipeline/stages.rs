@@ -1058,6 +1058,11 @@ pub(super) fn engine_patches(
         randomize::qol::remove_n_cards(rom);
     }
 
+    // A warp whistle blown from a screen-edge column loops the tornado
+    // forever. Always applied: vanilla bug, two bytes in place.
+    rom.set_tag("qol/whistle_edge");
+    randomize::qol::fix_whistle_edge_loop(rom);
+
     // Fix canoe softlocks. Always applied: the vanilla W3 canoe is always
     // present (and the W8 canoe is present when `8s are Wild` is on), and canoes
     // are also reachable via spade and toad-house shuffle. The fix is
@@ -1065,6 +1070,11 @@ pub(super) fn engine_patches(
     // running it unconditionally is correct and safe.
     rom.set_tag("qol/fix_canoe_softlock");
     randomize::qol::fix_canoe_softlock(rom);
+
+    // A Tanooki statue that collects a Frog or Hammer Suit stays a statue for
+    // good and cannot enter pipes. Always applied: vanilla bug, no free space.
+    rom.set_tag("qol/statue_suit");
+    randomize::qol::fix_statue_suit_softlock(rom);
 
     // A Boom-Boom killed before his fight starts (a shuffled-in shell can do
     // it) still drops the orb. Always applied: vanilla never kills him that
@@ -1327,14 +1337,26 @@ pub(super) fn macobra_layer(rom: &mut Rom, seed: u64, options: &Options) {
         randomize::items::poison_mushroom::apply(rom);
     }
     let suits = if options.powerups { options.suit_blocks } else { crate::SuitBlocks::Off };
+    // The Shell Suit comes from Wild's eighth slot and from the Big ? box that
+    // was the Mushroom's, so it needs Wild or Big ? Blocks — without either
+    // nothing could hand it out. Its own patches copy the Hammer palette,
+    // which the palette randomizer has long since written, and sit on bytes
+    // `two_player_vs` freed in `locks`.
+    let shell = options.special_suits == crate::SpecialSuits::Shell
+        && (suits == crate::SuitBlocks::Wild || options.big_q_blocks);
     let spawn = randomize::items::block_spawn::SpawnFlags {
         poison_mushrooms: options.poison_mushrooms,
         suits,
         modern_powerups: options.modern_powerups,
+        shell,
     };
     rom.set_tag("block_spawn");
     let seeded = randomize::items::block_spawn::Seeded::from_seed(seed);
     randomize::items::block_spawn::apply(rom, spawn, seeded);
+    if shell {
+        rom.set_tag("shell_suit");
+        randomize::items::shell_suit::apply(rom);
+    }
     if suits.any() {
         // The two level spots a Frog Suit cannot get out of. Only reachable in
         // a frog *because* of the suit blocks above, so the fix rides that

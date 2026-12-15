@@ -9,6 +9,35 @@ deploys.
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-15
+
+### Added
+
+- Special Suits: new suits for Wild Suit Blocks, in the slot that otherwise
+  repeats a suit, and for Big ? Blocks, in place of the Mushroom box (it
+  comes out upside-down). Needs either of the two. The first is the Shell
+  Suit: the Hammer Suit in green that still ducks under fireballs, stomps like
+  a Kuribo's Shoe and walks on munchers, but throws no hammers. Koopas and
+  Buzzy Beetles still drop their shells, and it still kicks them.
+
+### Changed
+
+- Generated World 3 maps have fewer, bigger pipe islands, so fewer of its
+  pipes are spent just reaching islands and the spare ones give more route
+  choices.
+- Fortresses now often sit on pipe islands that would otherwise hold
+  nothing, so more pipe trips lead somewhere worth going.
+- Wandering Hammer Bros more often start where no other Hammer Bro can
+  march to them, pipe islands included, so they bunch up less.
+
+### Fixed
+
+- A Tanooki statue that grabs a Frog or Hammer Suit no longer stays a gray
+  statue for good, unable to enter pipes (the vanilla 7-8 softlock).
+- Blowing the warp whistle while standing at the very left or right edge of
+  the map screen (the canoe can reach it in World 7) no longer loops the
+  tornado forever.
+
 ## [3.3.0] - 2026-11-24
 
 ### Added
