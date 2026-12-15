@@ -246,23 +246,33 @@ pub(crate) const DEFAULT_WANDS_REQUIRED: u8 = 3;
 /// route".
 const CONTENT_FLOOR: usize = 10;
 
-/// **Maze Lite's per-group floor**: no group before World 8 may be finished in
-/// fewer than this many levels (its exit airship counted), by
-/// [`metrics::group_costs`]. Owner's pick, 2026-12-15, after a playtest seed
-/// whose first group was a pad, a pipe and the airship. Before it, through the
-/// pipeline over 200 seeds, a group of 3 or fewer turned up in ~10% of seeds
-/// for each of the first two groups and 66% for World 8.
+/// **Maze Lite's per-group floor**: a group before World 8 must cost at least
+/// one level per world it holds, **plus this** — 3 for a pair, 4 for the
+/// triple — its exit airship counted, by [`metrics::group_costs`]. One rule for
+/// Standard and Uncapped telepads alike (owner's decision, 2026-12-15).
 ///
-/// **World 8 is left out.** Floored too, 77% of seeds redealt, 36% used every
-/// deal and 34% still shipped short, at ~3x the generation time — because a
-/// redeal only redraws pads and keys, and World 8's short walk to the castle
-/// is its own map's. Without it: 25% redeal (Full: 20%), none run out, no
-/// measurable time. A short World 8 wants a review of its own, in the builder.
+/// It answers a playtest seed whose first group was a pad, a pipe and the
+/// airship, while the whole run cleared [`CONTENT_FLOOR`] easily. Its partner
+/// is the entry-pad rule (`graph::start_side_sites`), which makes that
+/// zero-level shape impossible to deal at all; this floor bounds the groups
+/// that are merely short. Measured, 200 seeds, vanilla / generated maps:
+///
+/// | Lite | redealt | ms a seed | a group at <=3 |
+/// |---|---|---|---|
+/// | Standard | 10% / 6% | 10 / 9 | 14% / 14% (pairs at exactly 3) |
+/// | Uncapped | 26% / 19% | 12 / 11 | 22% / 26% |
+///
+/// Against Full maze at 11-13 ms (Standard) and 13-15 (Uncapped). A flat 4
+/// cost Uncapped 17-18 ms, ~50% redeals and still shipped short on 3-8%.
+///
+/// **World 8 is left out**: a redeal redraws only pads and keys, and World 8's
+/// short walk to the castle is its own map's — floored, it burned every deal
+/// on a third of seeds and still shipped short. Issue #450.
 ///
 /// It shares [`MAX_DEALS`] with the whole-run floor and the loop keeps the
 /// best deal it saw, so a seed that cannot meet it ships the closest one
 /// rather than failing.
-const GROUP_FLOOR: u32 = 4;
+const GROUP_FLOOR_EXTRA: u32 = 1;
 
 /// How many deals [`generate`] will pay for before keeping the best it saw.
 ///
@@ -1031,9 +1041,9 @@ pub(crate) struct GenReport {
     /// levels, forts and airships. Below
     /// [`CONTENT_FLOOR`] only when [`MAX_DEALS`] ran out.
     content: usize,
-    /// Maze Lite: the cheapest group of the kept deal, capped at
-    /// [`GROUP_FLOOR`]. Below it only when [`MAX_DEALS`] ran out.
-    weakest_group: u32,
+    /// Maze Lite: levels the kept deal's groups fall short of their floor,
+    /// summed. Non-zero only when [`MAX_DEALS`] ran out.
+    group_shortfall: u32,
     /// Fortresses moved into another world — see [`relocate`]. Empty when the
     /// spine-alone fallback fired.
     relocated: relocate::RelocateReport,
@@ -1058,10 +1068,10 @@ struct Deal {
     /// [`metrics::shortest_lower_bound`]: levels, forts and airships on the
     /// shortest route at least, or 0 when the castle was never reached.
     content: usize,
-    /// Maze Lite: the cheapest group's cost ([`metrics::group_costs`]), capped
-    /// at [`GROUP_FLOOR`] since a group past it is as good as any other. Always
-    /// [`GROUP_FLOOR`] in the Full maze, which leaves its ranking unchanged.
-    weakest_group: u32,
+    /// Maze Lite: levels the groups before World 8 fall short of their floor
+    /// ([`GROUP_FLOOR_EXTRA`], over [`metrics::group_costs`]), summed. Always 0
+    /// in the Full maze, which leaves its ranking unchanged.
+    group_shortfall: u32,
     state: GlobalState,
     /// The fixpoint this deal was judged on, kept so the winner does not have
     /// to be re-measured after the loop.
@@ -1072,10 +1082,10 @@ struct Deal {
 }
 
 impl Deal {
-    /// What the loop maximises: solvable first, then no group under the
-    /// floor, then long.
-    fn rank(&self) -> (bool, u32, usize) {
-        (self.solvable, self.weakest_group, self.content)
+    /// What the loop maximises: solvable first, then the least shortfall under
+    /// the group floor, then long.
+    fn rank(&self) -> (bool, std::cmp::Reverse<u32>, usize) {
+        (self.solvable, std::cmp::Reverse(self.group_shortfall), self.content)
     }
 }
 
@@ -1147,7 +1157,7 @@ pub(crate) fn generate<R: Rng>(
         Deal {
             solvable: spheres.solvable,
             content: 0,
-            weakest_group: GROUP_FLOOR,
+            group_shortfall: 0,
             state,
             spheres,
             fill,
@@ -1179,16 +1189,19 @@ pub(crate) fn generate<R: Rng>(
         dealt.content = bound.estimate(|_| false).unwrap_or(0);
         if knobs.lite {
             let costs = metrics::group_costs(&dealt.state, &bound);
-            // World 8's group is the last, and it is not floored: see GROUP_FLOOR.
+            // World 8's group is the last, and it is not floored: see
+            // GROUP_FLOOR_EXTRA. The rest owe a level per world, plus one.
             let before_w8 = &costs[..costs.len().saturating_sub(1)];
-            dealt.weakest_group = before_w8.iter().copied().min().unwrap_or(0).min(GROUP_FLOOR);
+            dealt.group_shortfall = before_w8
+                .iter()
+                .map(|&(cost, worlds)| (worlds as u32 + GROUP_FLOOR_EXTRA).saturating_sub(cost))
+                .sum();
         }
         // Accept only a deal that is BOTH finishable and long enough. Ranking
         // solvability above length is what makes an unsolvable deal impossible
         // to keep while any solvable one has been seen — the fallback below is
         // then a genuine last resort rather than the only guard.
-        let accept =
-            dealt.solvable && dealt.content >= CONTENT_FLOOR && dealt.weakest_group >= GROUP_FLOOR;
+        let accept = dealt.solvable && dealt.content >= CONTENT_FLOOR && dealt.group_shortfall == 0;
         if best.as_ref().is_none_or(|seen| dealt.rank() > seen.rank()) {
             best = Some(dealt);
         }
@@ -1196,8 +1209,9 @@ pub(crate) fn generate<R: Rng>(
             break;
         }
     }
-    let Deal { content, weakest_group, mut state, mut spheres, fill, pads, mut relocated, .. } =
-        best.expect("MAX_DEALS is non-zero, so at least one deal was kept");
+    let Deal {
+        content, group_shortfall, mut state, mut spheres, fill, pads, mut relocated, ..
+    } = best.expect("MAX_DEALS is non-zero, so at least one deal was kept");
 
     // Defence in depth, and the one guard this mode cannot do without.
     //
@@ -1261,7 +1275,7 @@ pub(crate) fn generate<R: Rng>(
         spheres = state.spheres();
     }
 
-    (state, GenReport { spheres, fill, pads, sealable, deals, content, weakest_group, relocated })
+    (state, GenReport { spheres, fill, pads, sealable, deals, content, group_shortfall, relocated })
 }
 
 /// Fold the maze's decisions back into the build, for the writer to write.

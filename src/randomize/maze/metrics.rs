@@ -469,7 +469,8 @@ pub(crate) fn shortest_lower_bound(state: &GlobalState) -> Option<usize> {
     ShortestBound::new(state).estimate(|_| false)
 }
 
-/// **The fewest levels each Maze Lite group asks for**, in play order: the
+/// **The fewest levels each Maze Lite group asks for**, in play order, each
+/// beside how many worlds the group holds: the
 /// [`ShortestBound`] depth at the group's exit (the airship of its last
 /// world, or the castle for World 8's) minus the depth at the exit before it.
 /// The airship is counted; the castle is not, since entering it is the win.
@@ -477,14 +478,16 @@ pub(crate) fn shortest_lower_bound(state: &GlobalState) -> Option<usize> {
 /// The whole-run floor cannot see a group that is nearly free: a pad and a
 /// pipe can put a group's exit airship in reach without a level, and the run
 /// stays long because the other groups make up the count. This is what
-/// [`super::GROUP_FLOOR`] reads. World 8's group is the last entry, which the floor skips. One more solve on the bound the whole-run
+/// [`super::GROUP_FLOOR_EXTRA`] reads. World 8's group is the last entry, which the floor skips. One more solve on the bound the whole-run
 /// floor already built.
-pub(crate) fn group_costs(state: &GlobalState, bound: &ShortestBound) -> Vec<u32> {
+pub(crate) fn group_costs(state: &GlobalState, bound: &ShortestBound) -> Vec<(u32, usize)> {
     let depth = bound.depths();
     let spine = state.spine();
     let mut out = Vec::new();
     let mut before = 0u32;
+    let mut worlds = 0usize;
     for (i, &w) in spine.iter().enumerate() {
+        worlds += 1;
         let last = spine.get(i + 1).is_none_or(|&n| state.group[n] != state.group[w]);
         if !last {
             continue;
@@ -492,8 +495,9 @@ pub(crate) fn group_costs(state: &GlobalState, bound: &ShortestBound) -> Vec<u32
         // A world's target is its airship, or the castle for the last.
         let exit = (w, state.worlds[w].target.expect("a spine world has a target"));
         let d = depth[bound.cell(exit)];
-        out.push(d.saturating_sub(before));
+        out.push((d.saturating_sub(before), worlds));
         before = d;
+        worlds = 0;
     }
     out
 }

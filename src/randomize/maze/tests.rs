@@ -3927,14 +3927,19 @@ fn maze_lite_never_crosses_a_group() {
     assert!(exiled > 0, "no World 8 fortress ever moved out, so this proved nothing about exiles");
 }
 
-/// **Maze Lite against Full, over the same seeds and spines**, and Lite's pad
-/// cap swept — the measurement the design doc asks for before Lite ships, and
-/// the one that picks Lite's Standard cap for Telepad Reach.
+/// **Maze Lite against Full, over the same seeds and spines**, at both
+/// Telepad Reach settings.
 ///
-/// Per arm: how often the content floor redealt, how often the key fill fell
-/// back to the swap search, how often every deal was unsolvable (the
-/// spine-alone fallback), and the shortest-route bound the kept deal priced
-/// at. No target numbers — it is read as deltas against the Full arm.
+/// Per arm: how often the floors redealt, how often the key fill fell back to
+/// the swap search, how often every deal was unsolvable (the spine-alone
+/// fallback), the shortest-route bound the kept deal priced at, the time a
+/// seed, and — for Lite — how often a group before World 8 shipped at 3 levels
+/// or fewer, or at only its airship. No target numbers: it is read as deltas
+/// against the Full arm. `MAZE_GENERATE=1` runs it on generated maps.
+///
+/// The figures that chose the Lite rules (cap 5, the per-group floor, the
+/// entry-pad rule) are in `docs/world_maze_design.md`, "Maze Lite"; the arms
+/// that lost were removed with their knobs.
 ///
 /// ```sh
 /// CENSUS_SEEDS=200 cargo test --release --lib maze_lite_census \
@@ -3943,17 +3948,15 @@ fn maze_lite_never_crosses_a_group() {
 #[test]
 #[ignore]
 fn maze_lite_census() {
-    use super::graph::{LITE_PAD_JUMP_CAP, PAD_JUMP_CAP};
+    use super::graph::LITE_PAD_JUMP_CAP;
+    use super::metrics::{ShortestBound, group_costs};
     let Some(raw) = load_rom() else { return };
     let seeds = census_seeds(50);
     let lite = |cap| Knobs { lite: true, pad_jump_cap: cap, ..Knobs::default() };
     let arms: Vec<(String, Knobs)> = vec![
         ("Full, standard".into(), Knobs::default()),
         ("Full, uncapped".into(), Knobs { pad_jump_cap: u32::MAX, ..Knobs::default() }),
-        ("Lite, cap 3".into(), lite(3)),
-        ("Lite, cap 5 (std)".into(), lite(LITE_PAD_JUMP_CAP)),
-        ("Lite, cap 7".into(), lite(7)),
-        (format!("Lite, cap {PAD_JUMP_CAP}"), lite(PAD_JUMP_CAP)),
+        ("Lite, standard".into(), lite(LITE_PAD_JUMP_CAP)),
         ("Lite, uncapped".into(), lite(u32::MAX)),
     ];
     // Builds are the slow part and do not depend on the arm, so build once.
@@ -3977,6 +3980,9 @@ fn maze_lite_census() {
         let (mut redealt, mut deals, mut fill_fb, mut spine_fb, mut pairs) = (0, 0, 0, 0, 0);
         // Deals that ran out (all eight dealt, group floor still unmet), and time.
         let (mut ran_out, mut short_group) = (0usize, 0usize);
+        // Shipped groups before World 8, measured whatever the floor asked:
+        // seeds with one at 3 levels or fewer, and with one at just its airship.
+        let (mut any_le3, mut any_le1) = (0usize, 0usize);
         let started = std::time::Instant::now();
         // Locks opened from another world, split by whether the fill fell back.
         let (mut cross_built, mut cross_fb) = (Vec::new(), Vec::new());
@@ -3987,7 +3993,7 @@ fn maze_lite_census() {
                 super::generate(result, spine, 3, knobs, SEALABLE_NEEDED, &mut rng);
             redealt += usize::from(report.deals > 1);
             ran_out += usize::from(report.deals == super::MAX_DEALS);
-            short_group += usize::from(report.weakest_group < super::GROUP_FLOOR);
+            short_group += usize::from(report.group_shortfall > 0);
             deals += report.deals;
             fill_fb += usize::from(report.fill.fell_back);
             if report.fill.fell_back { &mut cross_fb } else { &mut cross_built }
@@ -3995,6 +4001,12 @@ fn maze_lite_census() {
             // The spine-alone fallback ships no pads at all.
             spine_fb += usize::from(state.pad_edges().is_empty());
             pairs += state.pad_edges().len() / 2;
+            if knobs.lite {
+                let costs = group_costs(&state, &ShortestBound::new(&state));
+                let before_w8 = &costs[..costs.len().saturating_sub(1)];
+                any_le3 += usize::from(before_w8.iter().any(|&(c, _)| c <= 3));
+                any_le1 += usize::from(before_w8.iter().any(|&(c, _)| c <= 1));
+            }
             content.push(report.content);
         }
         content.sort_unstable();
@@ -4014,13 +4026,19 @@ fn maze_lite_census() {
         );
         let avg = |v: &[usize]| v.iter().sum::<usize>() as f64 / v.len().max(1) as f64;
         eprintln!(
-            "    all {} deals used: {:.0}%; shipped with a group under {}: {:.0}%; {:.1} ms a seed",
+            "    all {} deals used: {:.0}%; shipped short of the group floor: {:.0}%; {:.1} ms a seed",
             super::MAX_DEALS,
             pct(ran_out),
-            super::GROUP_FLOOR,
             pct(short_group),
             started.elapsed().as_secs_f64() * 1000.0 / n as f64,
         );
+        if knobs.lite {
+            eprintln!(
+                "    seeds with a group before W8 at <=3 levels: {:.0}%; at only its airship: {:.0}%",
+                pct(any_le3),
+                pct(any_le1)
+            );
+        }
         eprintln!(
             "    cross-world locks: {:.1} when the fill built it, {:.1} when it fell back",
             avg(&cross_built),
@@ -4265,7 +4283,7 @@ fn maze_item_gate_census() {
             let state = super::LAST_MAZE.with(|s| s.borrow_mut().take()).expect("a maze ran");
             if lite {
                 let bound = ShortestBound::new(&state);
-                for (g, c) in group_costs(&state, &bound).into_iter().enumerate() {
+                for (g, (c, _)) in group_costs(&state, &bound).into_iter().enumerate() {
                     short[g.min(3)] += usize::from(c <= 3);
                 }
             }

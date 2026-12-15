@@ -2304,9 +2304,41 @@ seeds drop one on generated maps, Full and Lite alike. Lite does not drop
 more. On generated maps World 8 costs 3 or fewer levels on 73% of Lite seeds
 (vanilla: 65%).
 
+**Step 4: the shipped rules (2026-12-15) — superseding step 3's flat 4.**
+Flat 4 made Uncapped pay: ~50% redeals, 17-18 ms a seed, and 3-8% still
+shipped short. The owner wanted **one rule for Standard and Uncapped**, for
+maintenance and for players. Two rules replace it, both Lite-only:
+
+- **Per-group floor: one level per world in the group, plus one** (3 for a
+  pair, 4 for the triple; `GROUP_FLOOR_EXTRA`), World 8 still excluded.
+- **Entry-pad rule** (`graph::start_side_sites`): no pad in a group's first
+  world where its start tile reaches it without beating a level (levels and
+  forts as walls, locks shut). That is the start → pad → partner airship shape
+  of seed 4242, and on its own (no floor at all) it took airship-only groups
+  from 5-8% of seeds to **0%** at no redeal cost and no loss of pads. A world
+  whose start region is sealed still gets its hub pad there.
+
+Measured, 200 seeds, vanilla / generated (`maze_lite_census`):
+
+| | redealt | ms a seed | a group before W8 at <=3 | at only its airship |
+|---|---|---|---|---|
+| Full, standard | 20% / 28% | 11 / 13 | n/a | n/a |
+| Full, uncapped | 28% / 36% | 13 / 15 | n/a | n/a |
+| **Lite, standard** | 10% / 6% | 10 / 9 | 14% / 14% | 0% |
+| **Lite, uncapped** | 26% / 19% | 12 / 11 | 22% / 26% | 0% |
+
+The <=3 seeds under Standard are pairs at exactly 3, which the rule allows.
+
+Tried and dropped, with the knobs that ran them (they were census-only):
+floor 2, floor 3, one level per world with no +1, no floor, flat 4 with the
+entry-pad rule (Uncapped 15 ms, 40% redeals), and **one pad per world**,
+which held flat 4 cheaply but halved the pads (6.7 → 3 pairs a seed, 2.4 at
+Standard) and doubled the key fill's fallbacks (14-26%) — too big a change to
+what Lite plays like.
+
 Full-maze output is byte-identical to before this change (8 seeds, CLI,
 `--no-palettes`): every Lite filter keeps everything when all worlds share one
-group.
+group, and neither Lite rule runs outside Lite.
 
 ## Still open
 

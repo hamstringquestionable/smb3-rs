@@ -45,7 +45,9 @@ use rand::seq::{IndexedRandom, SliceRandom};
 use super::super::rom_data::{self, Pos};
 use super::metrics::ShortestBound;
 use super::roles::{PadRole, WorldTerrain, classify};
+use super::walk::walk_maze;
 use super::{GlobalState, MazeEdge};
+use std::collections::HashSet;
 
 /// Global cap on telepads. Each pad TILE owns one arrival row, and there are
 /// `PORTAL_MAX` rows; a pair is two tiles, so this is **eight pairs**.
@@ -87,6 +89,8 @@ pub(crate) struct Knobs {
     pub(crate) anchor_span: Option<usize>,
     /// **Maze Lite**: pads, lock keys and relocated fortresses stay inside one
     /// group of worlds (`lite::groups`). A player option, like `pad_jump_cap`.
+    /// Also keeps pads off the start side of each group's first world
+    /// ([`start_side_sites`]).
     pub(crate) lite: bool,
 }
 
@@ -171,8 +175,45 @@ fn span(a: Pos, b: Pos) -> usize {
 /// two at a time, as pairs.
 pub(crate) fn plan_pads<R: Rng>(state: &GlobalState, knobs: &Knobs, rng: &mut R) -> Vec<PlacedPad> {
     let terrain = classify_all(state);
-    let sites = claim_sites(state, &terrain, rng);
+    let forbidden = start_side_sites(state, &terrain, knobs);
+    let sites = claim_sites(state, &terrain, &forbidden, rng);
     pair_up(sites, state, knobs, rng)
+}
+
+/// Maze Lite: per world, the pad sites a
+/// group's **first** world reaches from its start tile without beating a level
+/// — every level and fortress a wall, every lock shut. A pad there is how a
+/// group is crossed with nothing played (start, pad, the partner world's
+/// airship), so the ordinary claims skip them. Empty for every other world, and
+/// for all of them in the Full maze.
+///
+/// A world whose start region is sealed still gets its hub pad there: the
+/// needy claims in [`claim_sites`] do not consult this.
+fn start_side_sites(
+    state: &GlobalState,
+    terrain: &[WorldTerrain],
+    knobs: &Knobs,
+) -> Vec<HashSet<Pos>> {
+    let mut out = vec![HashSet::new(); state.worlds.len()];
+    if !knobs.lite {
+        return out;
+    }
+    let spine = state.spine();
+    let shut = state.shut_locks(&HashSet::new());
+    for (i, &w) in spine.iter().enumerate() {
+        let entry = i == 0 || state.group[spine[i - 1]] != state.group[w];
+        let Some(start) = state.worlds[w].start.filter(|_| entry) else { continue };
+        let levels: HashSet<_> = state.worlds[w]
+            .slots
+            .iter()
+            .filter(|s| matches!(s.kind, super::SlotKind::Level | super::SlotKind::Fortress))
+            .map(|s| (w, s.pos))
+            .collect();
+        let grids = state.base_grids(&levels);
+        let reach = walk_maze(&state.view(&grids, &shut, &HashSet::new()), &[], (w, start));
+        out[w] = terrain[w].all_sites().into_iter().filter(|&p| reach.contains((w, p))).collect();
+    }
+    out
 }
 
 /// Sort every world's terrain into the pools the roles draw from.
@@ -190,7 +231,12 @@ fn classify_all(state: &GlobalState) -> Vec<WorldTerrain> {
 /// player carries on arrival gets a hub site before anything else claims one.
 /// The rest of the budget is dealt round-robin over a shuffled world order so
 /// no world is systematically starved.
-fn claim_sites<R: Rng>(state: &GlobalState, terrain: &[WorldTerrain], rng: &mut R) -> Vec<Site> {
+fn claim_sites<R: Rng>(
+    state: &GlobalState,
+    terrain: &[WorldTerrain],
+    forbidden: &[HashSet<Pos>],
+    rng: &mut R,
+) -> Vec<Site> {
     let mut out: Vec<Site> = Vec::new();
 
     let mut needy: Vec<usize> =
@@ -200,7 +246,7 @@ fn claim_sites<R: Rng>(state: &GlobalState, terrain: &[WorldTerrain], rng: &mut 
         if out.len() == PAD_BUDGET {
             break;
         }
-        if let Some(site) = claim_one(terrain, wi, PadRole::Hub, &out, rng) {
+        if let Some(site) = claim_one(terrain, wi, PadRole::Hub, &out, &HashSet::new(), rng) {
             out.push(site);
         }
     }
@@ -223,7 +269,7 @@ fn claim_sites<R: Rng>(state: &GlobalState, terrain: &[WorldTerrain], rng: &mut 
             // Shortcut is asked for first and falls back to Free, which is what
             // "a request, not a contract" means in code.
             let role = if rng.random_bool(0.5) { PadRole::Shortcut } else { PadRole::Free };
-            if let Some(site) = claim_one(terrain, wi, role, &out, rng) {
+            if let Some(site) = claim_one(terrain, wi, role, &out, &forbidden[wi], rng) {
                 out.push(site);
                 spent_this_round = true;
             }
@@ -271,6 +317,7 @@ fn claim_one<R: Rng>(
     world: usize,
     role: PadRole,
     claimed: &[Site],
+    forbidden: &HashSet<Pos>,
     rng: &mut R,
 ) -> Option<Site> {
     if claimed.iter().filter(|s| s.world == world).count() >= PADS_PER_WORLD_MAX {
@@ -282,6 +329,7 @@ fn claim_one<R: Rng>(
             .iter()
             .copied()
             .filter(|&p| !claimed.iter().any(|s| s.world == world && s.pos == p))
+            .filter(|p| !forbidden.contains(p))
             .filter(|&p| !in_valley(world, p) || p.1 <= VALLEY_PAD_LAST_COL)
             .collect()
     };
