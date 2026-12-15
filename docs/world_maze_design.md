@@ -2203,9 +2203,9 @@ to play now or come back for.
   it here.
 
 **Telepad Reach.** Inside a group, Uncapped already has nothing far to reach,
-so Lite keeps Uncapped meaning "no cap" and gives Standard a **smaller cap
-than `PAD_JUMP_CAP`**, chosen from the measured span distribution of Lite pad
-pairs so the two settings still feel different.
+so Lite keeps Uncapped meaning "no cap" and gives Standard a **smaller cap**,
+`graph::LITE_PAD_JUMP_CAP` = 5 (owner-approved 2026-12-15 from the census
+below: cap 9 and uncapped both priced at median 21, cap 5 at 26).
 
 **Unchanged, on purpose:**
 
@@ -2253,7 +2253,10 @@ shortcut means the floor never redeals. **The key fill falls back to the swap
 search on 7-12% of Lite seeds** against none in Full — a group can run out of
 in-hand keys of its own before its gates are done. The swap search is still
 group-valid and solvable, but its keys are the builder's local pairing lightly
-permuted. **Cap 9 and uncapped barely differ under Lite**, so Lite's Standard
+permuted. Measured: at cap 5 a fell-back seed has **3.6** locks opened from
+another world (of ~17), against **5.4** when the fill builds it — fewer
+crossings, not a broken seed. (Full is 13.7, but Lite caps crossings at the
+group by design.) permuted. **Cap 9 and uncapped barely differ under Lite**, so Lite's Standard
 needs a smaller cap for Telepad Reach to mean anything.
 
 Full-maze output is byte-identical to before this change (8 seeds, CLI,

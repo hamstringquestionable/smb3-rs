@@ -3861,7 +3861,9 @@ fn pad_rule_census() {
 #[test]
 fn maze_lite_never_crosses_a_group() {
     let Some(raw) = load_rom() else { return };
-    let knobs = Knobs { lite: true, ..Knobs::default() };
+    // As the pipeline deals it: Lite, at Telepad Reach's Standard.
+    let knobs =
+        Knobs { lite: true, pad_jump_cap: super::graph::LITE_PAD_JUMP_CAP, ..Knobs::default() };
     for seed in 0..census_seeds(8) {
         let (_, result) = census_build(&raw, seed);
         let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x117E);
@@ -3919,7 +3921,7 @@ fn maze_lite_never_crosses_a_group() {
 #[test]
 #[ignore]
 fn maze_lite_census() {
-    use super::graph::PAD_JUMP_CAP;
+    use super::graph::{LITE_PAD_JUMP_CAP, PAD_JUMP_CAP};
     let Some(raw) = load_rom() else { return };
     let seeds = census_seeds(50);
     let lite = |cap| Knobs { lite: true, pad_jump_cap: cap, ..Knobs::default() };
@@ -3927,9 +3929,9 @@ fn maze_lite_census() {
         ("Full, standard".into(), Knobs::default()),
         ("Full, uncapped".into(), Knobs { pad_jump_cap: u32::MAX, ..Knobs::default() }),
         ("Lite, cap 3".into(), lite(3)),
-        ("Lite, cap 5".into(), lite(5)),
+        ("Lite, cap 5 (std)".into(), lite(LITE_PAD_JUMP_CAP)),
         ("Lite, cap 7".into(), lite(7)),
-        (format!("Lite, cap {PAD_JUMP_CAP} (std)"), lite(PAD_JUMP_CAP)),
+        (format!("Lite, cap {PAD_JUMP_CAP}"), lite(PAD_JUMP_CAP)),
         ("Lite, uncapped".into(), lite(u32::MAX)),
     ];
     // Builds are the slow part and do not depend on the arm, so build once.
@@ -3951,6 +3953,8 @@ fn maze_lite_census() {
     );
     for (name, knobs) in &arms {
         let (mut redealt, mut deals, mut fill_fb, mut spine_fb, mut pairs) = (0, 0, 0, 0, 0);
+        // Locks opened from another world, split by whether the fill fell back.
+        let (mut cross_built, mut cross_fb) = (Vec::new(), Vec::new());
         let mut content: Vec<usize> = Vec::new();
         for (seed, (result, spine)) in builds.iter().enumerate() {
             let mut rng = ChaCha8Rng::seed_from_u64(seed as u64 ^ 0x5EED_1234);
@@ -3959,6 +3963,8 @@ fn maze_lite_census() {
             redealt += usize::from(report.deals > 1);
             deals += report.deals;
             fill_fb += usize::from(report.fill.fell_back);
+            if report.fill.fell_back { &mut cross_fb } else { &mut cross_built }
+                .push(report.fill.foreign_locks);
             // The spine-alone fallback ships no pads at all.
             spine_fb += usize::from(state.pad_edges().is_empty());
             pairs += state.pad_edges().len() / 2;
@@ -3978,6 +3984,12 @@ fn maze_lite_census() {
             content[n / 2],
             content.iter().sum::<usize>() as f64 / n as f64,
             pairs as f64 / n as f64,
+        );
+        let avg = |v: &[usize]| v.iter().sum::<usize>() as f64 / v.len().max(1) as f64;
+        eprintln!(
+            "    cross-world locks: {:.1} when the fill built it, {:.1} when it fell back",
+            avg(&cross_built),
+            avg(&cross_fb)
         );
     }
     eprintln!("  min/p10/med/mean = shortest-route bound of the kept deal, in levels");

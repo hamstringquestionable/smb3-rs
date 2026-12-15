@@ -316,6 +316,16 @@ fn claim_one<R: Rng>(
 /// the same and was not worth the machinery.
 pub(crate) const PAD_JUMP_CAP: u32 = 9;
 
+/// [`PAD_JUMP_CAP`] under Maze Lite, for Telepad Reach's Standard setting.
+///
+/// Inside a group a pad has nowhere far to reach, so the Full cap of 9 barely
+/// binds: over 200 Lite seeds (K=3, `maze_lite_census`) cap 9 and uncapped
+/// priced at median 21 levels each, which made the option a no-op. Cap 5 gives
+/// median 26 against uncapped's 21, so the two settings still feel different.
+/// Cap 3 went further (31) but dealt a pair fewer a seed and made the fill
+/// fall back more (12% against 10%).
+pub(crate) const LITE_PAD_JUMP_CAP: u32 = 5;
+
 /// The chance, per level past [`PAD_JUMP_CAP`], that a site with nothing in
 /// reach keeps its nearest partner anyway: one past keeps it this often, two
 /// past this squared, and so on. Otherwise the site is dropped.

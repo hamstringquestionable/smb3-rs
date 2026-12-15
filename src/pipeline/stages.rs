@@ -642,6 +642,8 @@ pub(super) fn maze_model(
                 // become the norm. See `Options::uncapped_pad_jumps`.
                 pad_jump_cap: if options.uncapped_pad_jumps {
                     u32::MAX
+                } else if options.maze_lite {
+                    randomize::maze::graph::LITE_PAD_JUMP_CAP
                 } else {
                     randomize::maze::graph::PAD_JUMP_CAP
                 },
