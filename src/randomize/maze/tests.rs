@@ -4217,3 +4217,71 @@ fn maze_lite_pipeline_group_census() {
     }
     eprintln!("  seeds with a group 1-3 costing only its airship: {cheap:?}");
 }
+
+/// **Item gates and group costs through the pipeline**, Full against Lite, on
+/// vanilla and generated maps. Per arm: how many item gates a seed installs,
+/// how many key placement had to drop (no reachable site), and how cheap
+/// each Lite group comes out. Starts from `LITE_FLAGS` (default: a plain maze
+/// key) with Item Gates forced on.
+///
+/// ```sh
+/// CENSUS_SEEDS=100 cargo test --release --lib maze_item_gate_census \
+///     -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn maze_item_gate_census() {
+    use super::metrics::{ShortestBound, group_costs};
+    let Some(_) = load_rom() else { return };
+    let bytes = std::fs::read("roms/Super Mario Bros. 3 (USA) (Rev 1).nes").unwrap();
+    let key = std::env::var("LITE_FLAGS")
+        .unwrap_or_else(|_| "SMB3R-3QQFQHRF000525AG00X000200R080".to_string());
+    let mut base = crate::Options::from_flag_key(&key).expect("LITE_FLAGS decodes");
+    base.item_gates = true;
+    let seeds = census_seeds(50);
+    eprintln!("\n=== item gates + group costs through the pipeline, {seeds} seeds ===");
+    eprintln!(
+        "{:<20} {:>9} {:>9} {:>13} {:>10} {:>10} {:>10} {:>10}",
+        "arm", "gates", "dropped", "seeds w/drop", "g1<=3", "g2<=3", "g3<=3", "W8<=3"
+    );
+    for (name, lite, generated) in [
+        ("Full, vanilla", false, false),
+        ("Lite, vanilla", true, false),
+        ("Full, generated", false, true),
+        ("Lite, generated", true, true),
+    ] {
+        let mut options = base.clone();
+        options.maze_lite = lite;
+        options.generated_overworld = generated;
+        let (mut installed, mut dropped, mut with_drop) = (0usize, 0usize, 0usize);
+        let mut short = [0usize; 4];
+        for seed in 0..seeds {
+            crate::randomize_rom_with_overworld_capture(&bytes, seed, &options, None)
+                .expect("the pipeline runs");
+            let (i, d) = super::LAST_GATES.take().expect("item gates ran");
+            installed += i;
+            dropped += d;
+            with_drop += usize::from(d > 0);
+            let state = super::LAST_MAZE.with(|s| s.borrow_mut().take()).expect("a maze ran");
+            if lite {
+                let bound = ShortestBound::new(&state);
+                for (g, c) in group_costs(&state, &bound).into_iter().enumerate() {
+                    short[g.min(3)] += usize::from(c <= 3);
+                }
+            }
+        }
+        let pct = |x: usize| 100.0 * x as f64 / seeds.max(1) as f64;
+        let groups = |g: usize| if lite { format!("{:.0}%", pct(short[g])) } else { "-".into() };
+        eprintln!(
+            "{name:<20} {:>9.2} {:>9.2} {:>12.0}% {:>10} {:>10} {:>10} {:>10}",
+            installed as f64 / seeds as f64,
+            dropped as f64 / seeds as f64,
+            pct(with_drop),
+            groups(0),
+            groups(1),
+            groups(2),
+            groups(3),
+        );
+    }
+    eprintln!("  gates/dropped = per seed; gN<=3 = seeds whose Nth group costs 3 levels or fewer");
+}

@@ -69,6 +69,11 @@ thread_local! {
     /// by its own harness. Filled by `pipeline::stages::maze_model`.
     pub(crate) static LAST_MAZE: std::cell::RefCell<Option<GlobalState>> =
         const { std::cell::RefCell::new(None) };
+    /// The item gates the last pipeline run installed and how many of them
+    /// key placement dropped, for the item-gate census. Filled by
+    /// `pipeline::stages::maze_model` when `item_gates` is on.
+    pub(crate) static LAST_GATES: std::cell::Cell<Option<(usize, usize)>> =
+        const { std::cell::Cell::new(None) };
 }
 mod walk;
 pub(crate) mod writer;

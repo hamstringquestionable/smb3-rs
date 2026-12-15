@@ -688,7 +688,13 @@ pub(super) fn maze_model(
         if run.item_gates {
             state.install_item_gates();
             let sites = randomize::maze::key_sites::sites(rom, build, &state);
-            randomize::maze::key_placement::place(rom, build, &mut state, sites, rng);
+            #[cfg(test)]
+            let installed = state.gates.len();
+            let _placement =
+                randomize::maze::key_placement::place(rom, build, &mut state, sites, rng);
+            // Test builds only: the item-gate census reads what was dropped.
+            #[cfg(test)]
+            randomize::maze::LAST_GATES.set(Some((installed, _placement.dropped_count())));
         }
         // Per-target, because the ROM side cannot be generic — each target is a
         // different patch. The irrefutable `let` is the enforcement: add a

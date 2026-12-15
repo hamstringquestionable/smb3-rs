@@ -68,6 +68,14 @@ pub(crate) struct Placement {
     credited: Vec<Placed>,
 }
 
+#[cfg(test)]
+impl Placement {
+    /// How many gates no reachable site could key, for the item-gate census.
+    pub(crate) fn dropped_count(&self) -> usize {
+        self.dropped.len()
+    }
+}
+
 /// One key, and where it went.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Placed {

@@ -2287,6 +2287,23 @@ and still shipped short. W8 wants a review of its own, in the builder — and
 probably in Full maze too, unmeasured. Floored groups after the change:
 groups 1-3 at 3 or fewer on 0% of 200 pipeline seeds.
 
+**Generated maps and item gates (2026-12-15).** Every figure above is on
+vanilla maps. Re-run on Generated Overworld (`MAZE_GENERATE=1`, 200 seeds):
+
+| arm | map | redealt | all 8 used | shipped with a group under 4 | fill fell back |
+|---|---|---|---|---|---|
+| Full, standard | generated | 28% | 1% | n/a | 0% |
+| Lite, cap 5 (std) | vanilla | 25% | 0% | 0% | 8% |
+| Lite, cap 5 (std) | generated | 25% | 0% | 0% | 13% |
+| Lite, uncapped | vanilla | 50% | 4% | 3% | 8% |
+| Lite, uncapped | generated | 48% | 9% | 8% | 8% |
+
+Item gates, through the pipeline (`maze_item_gate_census`, 150 seeds): 8
+installed a seed in every arm; none dropped on vanilla maps, and about 1% of
+seeds drop one on generated maps, Full and Lite alike. Lite does not drop
+more. On generated maps World 8 costs 3 or fewer levels on 73% of Lite seeds
+(vanilla: 65%).
+
 Full-maze output is byte-identical to before this change (8 seeds, CLI,
 `--no-palettes`): every Lite filter keeps everything when all worlds share one
 group.
