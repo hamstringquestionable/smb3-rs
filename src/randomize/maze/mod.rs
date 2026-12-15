@@ -333,6 +333,10 @@ pub(crate) struct GlobalState {
     /// within one (`lite::groups`). [`lite::ONE_GROUP`] for the Full maze, which
     /// makes every group check a no-op.
     group: [u8; 8],
+    /// World 8 fortresses Maze Lite moved into another world
+    /// (`relocate::exile_w8_forts`). Each keeps World 8's group, so it opens a
+    /// World 8 lock. Empty in the Full maze.
+    exiles: Vec<FortRef>,
     pub(crate) gates: Vec<Gate>,
     /// Cells that hand a key over. Empty alongside `gates`: a gate with no
     /// source is a wall, which is only ever what a *counterfactual* wants.
@@ -393,6 +397,7 @@ impl GlobalState {
             reserved,
             wands_required,
             group: lite::ONE_GROUP,
+            exiles: Vec::new(),
             gates: Vec::new(),
             sources: Vec::new(),
         }
@@ -403,9 +408,10 @@ impl GlobalState {
         self.group[a] == self.group[b]
     }
 
-    /// The group a fortress's key belongs to: its world's.
+    /// The group a fortress's key belongs to: its world's, except that a World
+    /// 8 fortress Maze Lite moved out keeps World 8's.
     pub(crate) fn fort_group(&self, f: FortRef) -> u8 {
-        self.group[f.world]
+        if self.exiles.contains(&f) { self.group[rom_data::W8_IDX] } else { self.group[f.world] }
     }
 
     /// Add telepads. Each pad tile owns one arrival row, so the count is
@@ -1068,7 +1074,12 @@ pub(crate) fn generate<R: Rng>(
         // finally sit — it draws every key from the fortresses reachable at
         // that moment, so a fortress that moves afterwards invalidates the
         // reasoning that makes the fill safe by construction.
-        let relocated = relocate::relocate_forts(&mut state, rng);
+        // Maze Lite moves one or two World 8 fortresses out first, so the
+        // in-group pass below sees them where they ended up.
+        let w8_out =
+            if knobs.lite { relocate::exile_w8_forts(&mut state, rng) } else { Vec::new() };
+        let mut relocated = relocate::relocate_forts(&mut state, rng);
+        relocated.w8_out = w8_out;
 
         let fill = fill::assign_keys(&mut state, spine, knobs, rng);
 

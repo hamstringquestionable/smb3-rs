@@ -2259,6 +2259,12 @@ crossings, not a broken seed. (Full is 13.7, but Lite caps crossings at the
 group by design.) permuted. **Cap 9 and uncapped barely differ under Lite**, so Lite's Standard
 needs a smaller cap for Telepad Reach to mean anything.
 
+**Step 2 (W8 forts out), same census:** 307 World 8 fortresses moved out over
+200 seeds (1.5 a seed; an optional slot is almost always found). At cap 5
+the fill falls back on 8% (was 10%), the median shortest route is 25 (was
+26), and cross-world locks are 6.8 built / 4.8 fell back — up, because a
+moved fortress opens a World 8 lock from an earlier world.
+
 Full-maze output is byte-identical to before this change (8 seeds, CLI,
 `--no-palettes`): every Lite filter keeps everything when all worlds share one
 group.

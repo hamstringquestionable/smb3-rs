@@ -25,6 +25,9 @@ const HB_SPRITE_IDS: [u8; 4] = [0x03, 0x04, 0x05, 0x06];
 /// blanked to a path node, which would erase the one tile that says "beat me
 /// to learn K". Seeds without a pyramid filter nothing, so their shuffle is
 /// unchanged.
+///
+/// A fortress sprite with no fortress cell left falls back to a level cell,
+/// under the same filter as the tank: see `exile_w8_forts` in `maze::relocate`.
 pub(super) fn pick_w8_sprite_positions<R: Rng>(
     wa_w8: &WorldAssignments,
     built_w8: &BuiltWorld,
@@ -44,7 +47,15 @@ pub(super) fn pick_w8_sprite_positions<R: Rng>(
 
     let mut result = Vec::new();
     for &(sprite_slot, is_fortress) in W8_ARMY_SPRITES {
-        let pos = if is_fortress { fort_iter.next() } else { level_iter.next() };
+        // A fort-sprite with no fortress cell left takes a level instead: Maze
+        // Lite can move up to two of World 8's four fortresses out, and the
+        // sprites are cosmetic over whatever node is under them (the tank
+        // always sits on a level). With four forts this never fires.
+        let pos = if is_fortress {
+            fort_iter.next().or_else(|| level_iter.next())
+        } else {
+            level_iter.next()
+        };
         if let Some(p) = pos {
             result.push((sprite_slot, p));
         }

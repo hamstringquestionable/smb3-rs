@@ -3864,6 +3864,7 @@ fn maze_lite_never_crosses_a_group() {
     // As the pipeline deals it: Lite, at Telepad Reach's Standard.
     let knobs =
         Knobs { lite: true, pad_jump_cap: super::graph::LITE_PAD_JUMP_CAP, ..Knobs::default() };
+    let mut exiled = 0usize;
     for seed in 0..census_seeds(8) {
         let (_, result) = census_build(&raw, seed);
         let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x117E);
@@ -3891,10 +3892,29 @@ fn maze_lite_never_crosses_a_group() {
                 "seed {seed} spine {spine:?}: pad {from:?} -> {to:?} crosses a group"
             );
         }
+        // World 8 keeps at least two fortresses however many moved out.
+        let w8_forts = state.worlds[rom_data::W8_IDX]
+            .slots
+            .iter()
+            .filter(|s| s.kind == SlotKind::Fortress)
+            .count();
+        assert!(w8_forts >= 2, "seed {seed}: World 8 kept only {w8_forts} fortresses");
+        assert_eq!(state.exiles.len(), report.relocated.w8_out.len(), "seed {seed}");
+        exiled += state.exiles.len();
         for lock in &state.locks {
             if let Some(f) = lock.fort {
+                // A World 8 fortress moved out opens a World 8 lock, and its
+                // group says so: `fort_group`, not the world it now sits in.
+                if state.exiles.contains(&f) {
+                    assert_eq!(
+                        lock.world,
+                        rom_data::W8_IDX,
+                        "seed {seed}: an exile opens W{}",
+                        lock.world + 1
+                    );
+                }
                 assert_eq!(
-                    group[f.world],
+                    state.fort_group(f),
                     group[lock.world],
                     "seed {seed} spine {spine:?}: lock in W{} opened by a fort in W{}",
                     lock.world + 1,
@@ -3903,6 +3923,8 @@ fn maze_lite_never_crosses_a_group() {
             }
         }
     }
+    eprintln!("  {exiled} World 8 fortresses moved out over the run");
+    assert!(exiled > 0, "no World 8 fortress ever moved out, so this proved nothing about exiles");
 }
 
 /// **Maze Lite against Full, over the same seeds and spines**, and Lite's pad

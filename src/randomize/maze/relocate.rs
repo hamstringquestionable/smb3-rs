@@ -64,10 +64,10 @@
 //! keeps the fill's own fallback honest — it reverts to the builder's local
 //! pairing, and the re-keying below keeps that pairing solvable.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rand::Rng;
-use rand::seq::IndexedRandom;
+use rand::seq::{IndexedRandom, SliceRandom};
 
 use super::super::rom_data::W8_IDX;
 use super::walk::MazePos;
@@ -85,7 +85,9 @@ pub(crate) struct Relocation {
     pub(crate) from: MazePos,
     /// Where it went, and the world that gained it.
     pub(crate) to: MazePos,
-    /// The sphere both ends sit in — equal by construction.
+    /// The sphere both ends sit in — equal by construction. For a World 8
+    /// fortress moved out under Maze Lite ([`exile_w8_forts`]), the sphere of
+    /// the cell it went to, which is the earlier of the two.
     pub(crate) sphere: usize,
 }
 
@@ -95,6 +97,9 @@ pub(crate) struct RelocateReport {
     /// Exchanges rolled for this seed: [`MIN_SWAPS`]..=[`MAX_SWAPS`].
     wanted: usize,
     pub(crate) moves: Vec<Relocation>,
+    /// World 8 fortresses moved out to an optional level slot in another world
+    /// (Maze Lite only, [`exile_w8_forts`]). Empty in the Full maze.
+    pub(crate) w8_out: Vec<Relocation>,
     /// Eligible (fortress, level) pairs before the first exchange — the supply.
     /// Zero means the pass could do nothing, which a census should notice
     /// rather than read as "it chose not to".
@@ -143,7 +148,7 @@ fn next_fort_id(state: &GlobalState, world: usize) -> usize {
 /// The two slot records swap worlds *and* positions, so every flag a level slot
 /// carries (`is_troll_pipe`, `is_hand_trap`) travels with the level rather than
 /// being applied to whatever lands on its old cell.
-fn exchange(state: &mut GlobalState, fort: MazePos, level: MazePos) {
+fn exchange(state: &mut GlobalState, fort: MazePos, level: MazePos) -> FortRef {
     let (fw, fpos) = fort;
     let (lw, lpos) = level;
     debug_assert_ne!(fw, lw, "an exchange inside one world moves no fortress between worlds");
@@ -178,6 +183,84 @@ fn exchange(state: &mut GlobalState, fort: MazePos, level: MazePos) {
     // `forts` writes it that way), so nothing has to be renumbered here.
     state.worlds[lw].slots.push(fort_slot);
     state.worlds[fw].slots.push(level_slot);
+    now
+}
+
+/// Most World 8 fortresses Maze Lite moves out.
+const W8_OUT_MAX: usize = 2;
+
+/// Fortresses World 8 always keeps, whatever Maze Lite moves out.
+const W8_KEEPS: usize = 2;
+
+/// **Maze Lite: move one or two of World 8's fortresses into earlier worlds.**
+///
+/// Each is exchanged with an **optional** level slot in another world of the
+/// maze, and the level takes the fortress's World 8 cell. World 8 keeps at
+/// least [`W8_KEEPS`]; with no optional slot anywhere, nothing moves. A moved
+/// fortress keeps World 8's group ([`GlobalState::exiles`]), so the fill gives
+/// it a World 8 lock or bridge to open, and the hint stamps it with the beta
+/// tile that already reads "opens something in World 8". The point is a
+/// fortress the player can see early and choose to play now or come back for.
+///
+/// **Why it cannot strand a seed.** This runs before the fill, and the fill
+/// draws every key from what is reachable at that moment, so wherever the
+/// fortress lands its lock is assigned safely. Moving a fortress somewhere
+/// reached earlier only makes its key arrive sooner (the relaxation the module
+/// docs record as free); the level that goes the other way gates nothing.
+///
+/// **Optional** is the definition `metrics::required_levels` uses: with the
+/// cell walled off, the maze is still solvable. Candidates are tried in random
+/// order and the search stops as soon as enough pass, so a seed pays for a few
+/// fixpoints, not one per level.
+pub(crate) fn exile_w8_forts<R: Rng>(state: &mut GlobalState, rng: &mut R) -> Vec<Relocation> {
+    let sphere_of: HashMap<MazePos, usize> = state
+        .spheres()
+        .spheres
+        .iter()
+        .enumerate()
+        .flat_map(|(i, s)| s.reached.iter().map(move |&p| (p, i)))
+        .collect();
+
+    let mut forts: Vec<MazePos> = state.worlds[W8_IDX]
+        .slots
+        .iter()
+        .filter(|s| s.kind == SlotKind::Fortress)
+        .map(|s| (W8_IDX, s.pos))
+        .collect();
+    let want = rng.random_range(1..=W8_OUT_MAX).min(forts.len().saturating_sub(W8_KEEPS));
+    if want == 0 {
+        return Vec::new();
+    }
+    forts.shuffle(rng);
+
+    let mut levels: Vec<MazePos> = state
+        .worlds
+        .iter()
+        .filter(|w| state.in_maze[w.world_idx] && w.world_idx != W8_IDX)
+        .flat_map(|w| {
+            w.slots.iter().filter(|s| s.kind == SlotKind::Level).map(move |s| (w.world_idx, s.pos))
+        })
+        .collect();
+    levels.shuffle(rng);
+
+    let mut out = Vec::new();
+    for level in levels {
+        if out.len() == want {
+            break;
+        }
+        if !state.spheres_with_blocked(&HashSet::from([level])).solvable {
+            continue; // required: a corridor, not a spur
+        }
+        let fort = forts.pop().expect("want never exceeds the forts on offer");
+        let now = exchange(state, fort, level);
+        state.exiles.push(now);
+        out.push(Relocation {
+            from: fort,
+            to: level,
+            sphere: sphere_of.get(&level).copied().unwrap_or(0),
+        });
+    }
+    out
 }
 
 /// Move one or two fortresses into other worlds, keeping the fixpoint exact.
@@ -225,6 +308,16 @@ pub(crate) fn relocate_forts<R: Rng>(state: &mut GlobalState, rng: &mut R) -> Re
     // Maze Lite: an exchange stays inside one group (always true in Full).
     let group = state.group;
     let mut forts = sited(state, SlotKind::Fortress);
+    // A World 8 fortress Maze Lite moved out stays where it was put: it is
+    // already the one move its group allows.
+    forts.retain(|((w, pos), _)| {
+        !state.exiles.iter().any(|f| {
+            f.world == *w
+                && state.worlds[*w].slots.iter().any(|s| {
+                    s.kind == SlotKind::Fortress && s.section == f.section && s.pos == *pos
+                })
+        })
+    });
     let mut levels = sited(state, SlotKind::Level);
 
     let pairs = |forts: &[(MazePos, usize)],
@@ -246,6 +339,7 @@ pub(crate) fn relocate_forts<R: Rng>(state: &mut GlobalState, rng: &mut R) -> Re
         wanted: rng.random_range(MIN_SWAPS..=MAX_SWAPS),
         pairs: candidates.len(),
         moves: Vec::new(),
+        w8_out: Vec::new(),
     };
 
     while report.done() < report.wanted {
