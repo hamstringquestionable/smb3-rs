@@ -3844,3 +3844,141 @@ fn pad_rule_census() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Maze Lite
+// ---------------------------------------------------------------------------
+
+/// **Under Maze Lite nothing crosses a group but the airship.** Every pad joins
+/// two worlds of one group, and every lock is opened by a fortress of its own
+/// group — read off the finished state, after relocation and the fill, so a
+/// fortress that moved is judged where it ended up. The maze must still be
+/// finishable.
+///
+/// Spines are shuffled the way `world_order` shuffles them, so Grass Land
+/// lands at every spine position across the seeds and each grouping shape is
+/// exercised.
+#[test]
+fn maze_lite_never_crosses_a_group() {
+    let Some(raw) = load_rom() else { return };
+    let knobs = Knobs { lite: true, ..Knobs::default() };
+    for seed in 0..census_seeds(8) {
+        let (_, result) = census_build(&raw, seed);
+        let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x117E);
+        let mut spine: Vec<usize> = (0..7).collect();
+        spine.shuffle(&mut rng);
+        spine.push(7);
+        let group = super::lite::groups(&spine);
+
+        let (state, report) = super::generate(
+            &result,
+            &spine,
+            super::DEFAULT_WANDS_REQUIRED,
+            &knobs,
+            SEALABLE_NEEDED,
+            &mut rng,
+        );
+        assert!(
+            report.spheres.solvable,
+            "seed {seed} spine {spine:?}: unwinnable\n{}",
+            report.spheres.spoiler()
+        );
+        for (from, to) in state.pad_edges() {
+            assert_eq!(
+                group[from.0], group[to.0],
+                "seed {seed} spine {spine:?}: pad {from:?} -> {to:?} crosses a group"
+            );
+        }
+        for lock in &state.locks {
+            if let Some(f) = lock.fort {
+                assert_eq!(
+                    group[f.world],
+                    group[lock.world],
+                    "seed {seed} spine {spine:?}: lock in W{} opened by a fort in W{}",
+                    lock.world + 1,
+                    f.world + 1
+                );
+            }
+        }
+    }
+}
+
+/// **Maze Lite against Full, over the same seeds and spines**, and Lite's pad
+/// cap swept — the measurement the design doc asks for before Lite ships, and
+/// the one that picks Lite's Standard cap for Telepad Reach.
+///
+/// Per arm: how often the content floor redealt, how often the key fill fell
+/// back to the swap search, how often every deal was unsolvable (the
+/// spine-alone fallback), and the shortest-route bound the kept deal priced
+/// at. No target numbers — it is read as deltas against the Full arm.
+///
+/// ```sh
+/// CENSUS_SEEDS=200 cargo test --release --lib maze_lite_census \
+///     -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn maze_lite_census() {
+    use super::graph::PAD_JUMP_CAP;
+    let Some(raw) = load_rom() else { return };
+    let seeds = census_seeds(50);
+    let lite = |cap| Knobs { lite: true, pad_jump_cap: cap, ..Knobs::default() };
+    let arms: Vec<(String, Knobs)> = vec![
+        ("Full, standard".into(), Knobs::default()),
+        ("Full, uncapped".into(), Knobs { pad_jump_cap: u32::MAX, ..Knobs::default() }),
+        ("Lite, cap 3".into(), lite(3)),
+        ("Lite, cap 5".into(), lite(5)),
+        ("Lite, cap 7".into(), lite(7)),
+        (format!("Lite, cap {PAD_JUMP_CAP} (std)"), lite(PAD_JUMP_CAP)),
+        ("Lite, uncapped".into(), lite(u32::MAX)),
+    ];
+    // Builds are the slow part and do not depend on the arm, so build once.
+    let builds: Vec<(BuildResult, Vec<usize>)> = (0..seeds)
+        .map(|seed| {
+            let (_, result) = census_build(&raw, seed);
+            let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x117E);
+            let mut spine: Vec<usize> = (0..7).collect();
+            spine.shuffle(&mut rng);
+            spine.push(7);
+            (result, spine)
+        })
+        .collect();
+
+    eprintln!("\n=== Maze Lite census, {seeds} seeds, K=3, shuffled spines ===");
+    eprintln!(
+        "{:<22} {:>8} {:>7} {:>8} {:>8} {:>6} {:>6} {:>6} {:>6} {:>6}",
+        "arm", "redealt", "deals", "fill-fb", "spine-fb", "min", "p10", "med", "mean", "pairs"
+    );
+    for (name, knobs) in &arms {
+        let (mut redealt, mut deals, mut fill_fb, mut spine_fb, mut pairs) = (0, 0, 0, 0, 0);
+        let mut content: Vec<usize> = Vec::new();
+        for (seed, (result, spine)) in builds.iter().enumerate() {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed as u64 ^ 0x5EED_1234);
+            let (state, report) =
+                super::generate(result, spine, 3, knobs, SEALABLE_NEEDED, &mut rng);
+            redealt += usize::from(report.deals > 1);
+            deals += report.deals;
+            fill_fb += usize::from(report.fill.fell_back);
+            // The spine-alone fallback ships no pads at all.
+            spine_fb += usize::from(state.pad_edges().is_empty());
+            pairs += state.pad_edges().len() / 2;
+            content.push(report.content);
+        }
+        content.sort_unstable();
+        let n = content.len().max(1);
+        let pct = |x: usize| 100.0 * x as f64 / n as f64;
+        eprintln!(
+            "{name:<22} {:>7.0}% {:>7.2} {:>7.0}% {:>7.0}% {:>6} {:>6} {:>6} {:>6.1} {:>6.2}",
+            pct(redealt),
+            deals as f64 / n as f64,
+            pct(fill_fb),
+            pct(spine_fb),
+            content[0],
+            content[n / 10],
+            content[n / 2],
+            content.iter().sum::<usize>() as f64 / n as f64,
+            pairs as f64 / n as f64,
+        );
+    }
+    eprintln!("  min/p10/med/mean = shortest-route bound of the kept deal, in levels");
+}

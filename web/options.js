@@ -543,6 +543,12 @@ export const SCHEMA = [
 		tip: "The eight maps become one big maze. Warp pads link them, a fortress can open a lock in another world, and your progress in a world is still there when you come back. Turns World Order on, and uses all eight worlds.",
 		icon: MAZE_TILES,
 		group: "maze", inFlagKey: true },
+	{ id: "maze_lite", type: "bool", default: false,
+		label: "Maze Size", pills: ["Full", "Lite"],
+		tip: "Full: warp pads and locks can join any two worlds. Lite: the worlds come in small groups, mostly pairs, with World 8 on its own. Pads and locks only join worlds in the same group, and the airship out of a group's last world is the only way on to the next. With Lite, 3 wands are free: you beat those airships on the way anyway.",
+		icon: MAZE_TILES,
+		group: "maze", inFlagKey: true,
+		mode: "maze" },
 	// 8 is Wandom (`MAZE_WANDS_WANDOM` in options.rs): the seed rolls 2-6 and
 	// hides it. Its pill reads "?" because that is what the map shows.
 	{ id: "maze_wands", type: "tri", numeric: true,

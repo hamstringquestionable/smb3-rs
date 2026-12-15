@@ -46,6 +46,8 @@ use walk::{MazePos, MazeWorld, walk_maze};
 // --- The generator: a model pass over the builder's result, no ROM writes ---
 mod fill;
 pub(crate) mod graph;
+// Maze Lite: which worlds may be joined. Full maze is one group.
+mod lite;
 // How long a generated maze is, in levels.
 //
 // It began as a measurement instrument and [`CONTENT_FLOOR`] promoted it:
@@ -327,6 +329,10 @@ pub(crate) struct GlobalState {
     /// pass installed some**, and with it empty [`Self::spheres`] takes its old
     /// shape exactly — same walk, same rounds, same answers — so no existing
     /// seed moves.
+    /// Each world's group, by internal index: Maze Lite joins worlds only
+    /// within one (`lite::groups`). [`lite::ONE_GROUP`] for the Full maze, which
+    /// makes every group check a no-op.
+    group: [u8; 8],
     pub(crate) gates: Vec<Gate>,
     /// Cells that hand a key over. Empty alongside `gates`: a gate with no
     /// source is a wall, which is only ever what a *counterfactual* wants.
@@ -386,9 +392,20 @@ impl GlobalState {
             in_maze,
             reserved,
             wands_required,
+            group: lite::ONE_GROUP,
             gates: Vec::new(),
             sources: Vec::new(),
         }
+    }
+
+    /// Whether two worlds share a Maze Lite group. Always true in the Full maze.
+    pub(crate) fn same_group(&self, a: usize, b: usize) -> bool {
+        self.group[a] == self.group[b]
+    }
+
+    /// The group a fortress's key belongs to: its world's.
+    pub(crate) fn fort_group(&self, f: FortRef) -> u8 {
+        self.group[f.world]
     }
 
     /// Add telepads. Each pad tile owns one arrival row, so the count is
@@ -1037,8 +1054,11 @@ pub(crate) fn generate<R: Rng>(
     // **One deal**: the pads and the key assignment.
     // Everything that consumes RNG lives in here, which is what makes a redeal
     // a different maze; nothing after the loop draws at all.
+    // Maze Lite joins worlds only within a group; the Full maze is one group.
+    let group = if knobs.lite { lite::groups(spine) } else { lite::ONE_GROUP };
     let deal = |rng: &mut R| {
         let mut state = GlobalState::from_build(result, spine, wands_required);
+        state.group = group;
 
         let pads = graph::plan_pads(&state, knobs, rng);
         state.add_pads(pads.iter().map(|p| p.edge).collect());
@@ -1120,6 +1140,7 @@ pub(crate) fn generate<R: Rng>(
     // was unsolvable, not merely the last one.
     if !spheres.solvable {
         state = GlobalState::from_build(result, spine, wands_required);
+        state.group = group;
         spheres = state.spheres();
         // The fallback rebuilds from the BuildResult, so the relocations are
         // gone with everything else. Report none rather than the ones that

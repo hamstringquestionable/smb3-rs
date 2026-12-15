@@ -661,6 +661,15 @@ pub struct Options {
     /// **Only read when `world_maze` is on.** See `maze::hidden_worlds`.
     #[serde(default)]
     pub hidden_worlds: bool,
+    /// **Maze Lite.** The maze cut into small mazes played in sequence: worlds
+    /// are grouped along the spine (pairs, with Grass Land making one group a
+    /// triple, and World 8 alone), and a telepad, a lock's key or a relocated
+    /// fortress never crosses a group. The airship out of a group's last world
+    /// is the only way into the next. See `maze::lite`.
+    ///
+    /// **Only read when `world_maze` is on.**
+    #[serde(default)]
+    pub maze_lite: bool,
     #[serde(default)]
     pub big_q_blocks: bool,
     /// Shuffle airship levels across worlds 1-7.
@@ -1021,6 +1030,7 @@ impl Default for Options {
             item_gates: false,
             uncapped_pad_jumps: false,
             hidden_worlds: false,
+            maze_lite: false,
             big_q_blocks: false,
             shuffle_airships: true,
             shuffle_hammer_bros: true,

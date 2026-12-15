@@ -19,6 +19,10 @@ deploys.
   Suit: the Hammer Suit in green that still ducks under fireballs, stomps like
   a Kuribo's Shoe and walks on munchers, but throws no hammers. Koopas and
   Buzzy Beetles still drop their shells, and it still kicks them.
+- Maze Lite (World Maze → Maze Size): the worlds come in small groups along
+  the route, mostly pairs, with World 8 on its own. Warp pads and locks only
+  join worlds in the same group, and the airship out of a group's last world
+  is the only way on to the next.
 
 ### Changed
 

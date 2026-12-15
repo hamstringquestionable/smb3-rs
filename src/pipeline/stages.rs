@@ -645,6 +645,7 @@ pub(super) fn maze_model(
                 } else {
                     randomize::maze::graph::PAD_JUMP_CAP
                 },
+                lite: options.maze_lite,
                 ..Default::default()
             },
             // The writer needs one fortress slot it can park a secret-exit

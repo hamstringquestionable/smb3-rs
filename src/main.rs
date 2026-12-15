@@ -302,6 +302,12 @@ struct Cli {
     #[arg(long)]
     hidden_worlds: bool,
 
+    /// Maze Lite: worlds are grouped in pairs along the spine (Grass Land
+    /// makes one a triple, World 8 is alone), and telepads, lock keys and
+    /// relocated fortresses stay inside a group. Requires --world-maze.
+    #[arg(long)]
+    maze_lite: bool,
+
     /// Enable Big ? Block randomization
     #[arg(long)]
     big_q_blocks: bool,
@@ -741,6 +747,7 @@ fn build_options(cli: &Cli) -> Options {
             item_gates: cli.item_gates,
             uncapped_pad_jumps: cli.uncapped_pad_jumps,
             hidden_worlds: cli.hidden_worlds,
+            maze_lite: cli.maze_lite,
             big_q_blocks: cli.big_q_blocks,
             shuffle_airships: !cli.no_shuffle_airships,
             shuffle_hammer_bros: !cli.no_shuffle_hammer_bros,
@@ -883,6 +890,9 @@ fn print_summary(options: &Options, seed: u64, output_path: &std::path::Path) {
         }
         if options.hidden_worlds {
             eprintln!("  World numbers: hidden until the obelisk");
+        }
+        if options.maze_lite {
+            eprintln!("  Maze Lite: worlds grouped, nothing crosses a group but the airship");
         }
     }
     // Silent under --world-maze: the mode pins the spine to all eight worlds, so

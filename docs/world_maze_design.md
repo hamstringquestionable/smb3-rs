@@ -2140,6 +2140,126 @@ at 14 or fewer 71 / 84 / 94%, at 20+ 9 / 2 / 0.4%, on vanilla maps.
 The thing to protect is that long seeds keep *some* variety, which is why
 the long-and-varied share is tracked beside the families mean.
 
+## Maze Lite (designed 2026-12-15, in progress on `feature/maze-lite`)
+
+*Designed with the owner over one session. Status: being built; nothing
+below is measured yet, so no figure here is a result.*
+
+**The idea.** The maze, cut into small mazes played in sequence. Worlds are
+grouped along the spine, and **nothing crosses a group boundary except the
+airship**: a telepad joins two worlds of the same group, and a lock is opened
+by a fortress of the same group. Beating the last world of a group is the only
+way into the next. Each group is a two- or three-world maze; the run is a chain
+of them.
+
+**The groups.** Spine order, in the numbers the player sees — never the
+internal index (see the whistle trap above). World 8 is always last and always
+alone. The six worlds before it that are not Grass Land (internal world 0) are
+paired off in spine order, and **Grass Land joins the pair it sits inside or
+just before** — or the last pair when it is spine 7. So the triple is always
+the one holding Grass Land:
+
+| Grass at spine | Groups |
+|---|---|
+| 1, 2 | {1,2,3} {4,5} {6,7} {8} |
+| 3, 4 | {1,2} {3,4,5} {6,7} {8} |
+| 5, 6, 7 | {1,2} {3,4} {5,6,7} {8} |
+
+Chosen for being easy to state ("pairs, and Grass doesn't count"), not for
+any measured property. Full maze is the same code with one group holding
+every world, so every Lite rule below is a filter that Full mode never trips.
+
+**What is grouped, and how:**
+
+| Piece | Rule in Lite |
+|---|---|
+| Telepads | Both ends in one group. A same-world pad is still allowed (World 8's only option). The **anchor pair** (`graph::ANCHOR_SPAN`) is off: it always spans four worlds, so it always crosses a group. |
+| Lock keys | The fill draws a lock's key only from fortresses of the lock's group. The swap-search fallback only swaps between locks of one group. The spine-alone fallback (builder-local locks, no pads) is already group-valid. |
+| Fortress relocation | Exchanges stay inside one group. |
+| Item keys | `key_placement` draws from the gate's own group first, widening to the whole stalled reach only when the group has no free site. The stalled reach can never include a later group, so a key can never sit beyond its gate; the preference only stops it landing in an *earlier* group, which would mean a backtrack. |
+
+**World 8's forts may leave World 8 — Lite only.** Up to two of its four
+fortresses are exchanged with an **optional** level slot in any earlier world,
+and that level takes the fort's W8 cell. World 8 always keeps at least two. No
+optional slot, no move. A moved fort keeps World 8's group, so it opens a W8
+lock or bridge, and wears the beta tile (`$6A`) that already reads "opens
+something in World 8". The point is a fort the player can see early and choose
+to play now or come back for.
+
+- *Why it cannot strand a seed.* The key fill runs after relocation and draws
+  every key from what is reachable at that moment, so wherever the fort
+  lands, the lock it opens is assigned safely. A fort moved to an earlier
+  world is only ever reached sooner. Skipping it costs a walk back (whistle,
+  or game over to the start world), never the game.
+- *"Optional" means* not a cut cell: with every lock open, treating the slot
+  as a wall leaves everything else reachable — a spur or a side branch, not a
+  corridor. One walk per candidate.
+- *The army sprites stay in World 8.* They are cosmetic over the node beneath
+  (the tank already sits on a level slot), so a fort-sprite whose fortress
+  left falls back to a level cell — preferring the levels that came in.
+  `writer::sprites::pick_w8_sprite_positions` is the one place that changes.
+- It lifts, in Lite only, the "World 8 keeps 4 and 4" rule `relocate`
+  documents. That rule existed for W8's readability; the owner chose to drop
+  it here.
+
+**Telepad Reach.** Inside a group, Uncapped already has nothing far to reach,
+so Lite keeps Uncapped meaning "no cap" and gives Standard a **smaller cap
+than `PAD_JUMP_CAP`**, chosen from the measured span distribution of Lite pad
+pairs so the two settings still feel different.
+
+**Unchanged, on purpose:**
+
+- **K stays a free option.** The three group-exit airships (the last world
+  of each group before W8) cannot be skipped, so **K ≤ 3 plays identically in
+  Lite**, and the web form defaults K to 3 under Lite. Above 3, the player
+  must beat optional in-group airships — from a later group that means going
+  back, which is never unwinnable since the airship edge repeats.
+- **The whistle.** It still cycles in spine order, which already keeps a
+  group's worlds adjacent. "Your own group first" from *every* world cannot be
+  done with one successor loop, so it would need new 6502; declined. It must
+  keep reaching every visited world, which K > 3 depends on.
+- **The content floor** stays whole-run. Lite is a subset of layouts Full can
+  already deal, so the bound needs no new idea — but shorter pads may raise
+  the redeal rate.
+- **Hints, Hidden World Numbers** stay live. In Lite W8's locks are always
+  local, so Most and Full should play the same; that is accepted rather than
+  greyed, since a greyed control reads as broken.
+
+**What must be measured before this ships**, Lite against Full over the same
+seeds: fill fallback rate, item gates dropped, content-floor redeals, and the
+pad span distribution that picks Lite's Standard cap.
+
+**Encoding.** A new `maze_lite` bool appended to the flag key (v29 keys append
+for free), so every existing key still means Full maze. Written verbatim like
+`item_gates`; only the maze reads it. The web form shows it as a **Maze Size:
+Full / Lite** pill row inside the maze group, rather than turning the
+page's World Maze mode switch into a three-way control.
+
+**Measured, step 1 (2026-12-15, 200 seeds, K=3, shuffled spines,
+`maze_lite_census`):**
+
+| arm | redealt | fill fell back | shortest route min / p10 / median / mean | pad pairs |
+|---|---|---|---|---|
+| Full, standard | 20% | 0% | 10 / 10 / 13 / 14.1 | 7.54 |
+| Full, uncapped | 28% | 0% | 10 / 10 / 12 / 12.7 | 7.73 |
+| Lite, cap 3 | 0% | 12% | 17 / 24 / 31 / 30.1 | 5.50 |
+| Lite, cap 5 | 0% | 10% | 14 / 20 / 26 / 25.8 | 6.17 |
+| Lite, cap 7 | 0% | 8% | 11 / 17 / 22 / 22.8 | 6.54 |
+| Lite, cap 9 (std) | 0% | 7% | 11 / 16 / 21 / 21.7 | 6.67 |
+| Lite, uncapped | 0% | 7% | 10 / 15 / 21 / 20.7 | 6.64 |
+
+Three readings. **Lite's runs are longer, not shorter**: no group-crossing
+shortcut means the floor never redeals. **The key fill falls back to the swap
+search on 7-12% of Lite seeds** against none in Full — a group can run out of
+in-hand keys of its own before its gates are done. The swap search is still
+group-valid and solvable, but its keys are the builder's local pairing lightly
+permuted. **Cap 9 and uncapped barely differ under Lite**, so Lite's Standard
+needs a smaller cap for Telepad Reach to mean anything.
+
+Full-maze output is byte-identical to before this change (8 seeds, CLI,
+`--no-palettes`): every Lite filter keeps everything when all worlds share one
+group.
+
 ## Still open
 
 - ~~**Per-world flags `$84A0` resets**~~ — **investigated and declined**, all

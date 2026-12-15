@@ -222,21 +222,24 @@ pub(crate) fn relocate_forts<R: Rng>(state: &mut GlobalState, rng: &mut R) -> Re
             .collect()
     };
 
+    // Maze Lite: an exchange stays inside one group (always true in Full).
+    let group = state.group;
     let mut forts = sited(state, SlotKind::Fortress);
     let mut levels = sited(state, SlotKind::Level);
 
-    let pairs =
-        |forts: &[(MazePos, usize)], levels: &[(MazePos, usize)]| -> Vec<(MazePos, MazePos)> {
-            forts
-                .iter()
-                .flat_map(|&((fw, fpos), fs)| {
-                    levels
-                        .iter()
-                        .filter(move |&&((lw, _), ls)| lw != fw && ls == fs)
-                        .map(move |&(lpos, _)| ((fw, fpos), lpos))
-                })
-                .collect()
-        };
+    let pairs = |forts: &[(MazePos, usize)],
+                 levels: &[(MazePos, usize)]|
+     -> Vec<(MazePos, MazePos)> {
+        forts
+            .iter()
+            .flat_map(|&((fw, fpos), fs)| {
+                levels
+                    .iter()
+                    .filter(move |&&((lw, _), ls)| lw != fw && ls == fs && group[fw] == group[lw])
+                    .map(move |&(lpos, _)| ((fw, fpos), lpos))
+            })
+            .collect()
+    };
 
     let mut candidates = pairs(&forts, &levels);
     let mut report = RelocateReport {

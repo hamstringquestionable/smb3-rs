@@ -85,6 +85,9 @@ pub(crate) struct Knobs {
     /// The anchor pair's span along the airship chain: see [`ANCHOR_SPAN`].
     /// `None` deals no anchor, which only a census asks for.
     pub(crate) anchor_span: Option<usize>,
+    /// **Maze Lite**: pads, lock keys and relocated fortresses stay inside one
+    /// group of worlds (`lite::groups`). A player option, like `pad_jump_cap`.
+    pub(crate) lite: bool,
 }
 
 impl Default for Knobs {
@@ -97,6 +100,7 @@ impl Default for Knobs {
             fort_distance_bias: 0.0,
             pad_jump_cap: PAD_JUMP_CAP,
             anchor_span: Some(ANCHOR_SPAN),
+            lite: false,
         }
     }
 }
@@ -356,6 +360,7 @@ fn pair_up<R: Rng>(
     rng: &mut R,
 ) -> Vec<PlacedPad> {
     let spine_pos = spine_positions(state);
+    let group = state.group;
     // Depth is re-read after every pair: a new pad moves everything past it.
     let mut bound = ShortestBound::new(state);
     let mut depth = bound.depths();
@@ -371,6 +376,9 @@ fn pair_up<R: Rng>(
             let a = pool.remove(i);
             let far: Vec<usize> = (0..pool.len())
                 .filter(|&j| spine_pos[pool[j].world] == spine_pos[a.world] + span)
+                // Four worlds apart is always two Lite groups apart, so under
+                // Lite this finds nothing and no anchor is dealt.
+                .filter(|&j| group[pool[j].world] == group[a.world])
                 .collect();
             match far.choose(rng) {
                 Some(&j) => {
@@ -384,13 +392,13 @@ fn pair_up<R: Rng>(
             }
         }
     }
+    let places = Places { spine_pos, group };
     while let Some(a) = pool.pop() {
         let cross = rng.random_bool(knobs.foreign_landing_bias.clamp(0.0, 1.0));
         // No legal partner left: `a` is dropped rather than shipped pointing
         // nowhere.
         let depth_of = |s: &Site| depth[bound.cell((s.world, s.pos))];
-        let Some(i) =
-            choose_partner(&pool, &a, cross, knobs.pad_jump_cap, &depth_of, &spine_pos, rng)
+        let Some(i) = choose_partner(&pool, &a, cross, knobs.pad_jump_cap, &depth_of, &places, rng)
         else {
             continue;
         };
@@ -401,6 +409,13 @@ fn pair_up<R: Rng>(
         out.push(half(b, a));
     }
     out
+}
+
+/// Where each world sits, for pairing: its place on the airship chain and its
+/// Maze Lite group.
+struct Places {
+    spine_pos: [usize; 8],
+    group: [u8; 8],
 }
 
 /// Each world's place on the airship chain, followed from the start world. A
@@ -431,24 +446,28 @@ fn spine_positions(state: &GlobalState) -> [usize; 8] {
 /// first, then the rolled kind, then any; failing that, the nearest
 /// depth there is, on a [`PAD_JUMP_KEEP`] roll. `None` drops `a`.
 ///
-/// `spine_pos` is each world's place on the airship chain; "two away" is
-/// measured there, not in ROM order.
+/// `places` says where each world sits: "two away" is measured on the airship
+/// chain, not in ROM order, and a partner in another Lite group is never legal.
 fn choose_partner<R: Rng>(
     pool: &[Site],
     a: &Site,
     cross: bool,
     cap: u32,
     depth_of: &dyn Fn(&Site) -> u32,
-    spine_pos: &[usize; 8],
+    places: &Places,
     rng: &mut R,
 ) -> Option<usize> {
     // Every `pick` below takes this, the fallbacks included: they relax the
     // *preferences* (the rolled cross/local kind, then the jump), never
     // legality.
-    let legal = |b: &Site| b.world != a.world || span(a.pos, b.pos) >= SAME_WORLD_MIN_SPAN;
+    // Maze Lite's group rule is legality too: a pad never crosses a group.
+    let legal = |b: &Site| {
+        places.group[a.world] == places.group[b.world]
+            && (b.world != a.world || span(a.pos, b.pos) >= SAME_WORLD_MIN_SPAN)
+    };
     let short = |b: &Site| depth_of(a).abs_diff(depth_of(b)) <= cap;
     let kind = |b: &Site| (b.world != a.world) == cross;
-    let far = |b: &Site| spine_pos[a.world].abs_diff(spine_pos[b.world]) >= 2;
+    let far = |b: &Site| places.spine_pos[a.world].abs_diff(places.spine_pos[b.world]) >= 2;
     let pick = |f: &dyn Fn(&Site) -> bool, rng: &mut R| -> Option<usize> {
         let candidates: Vec<usize> =
             pool.iter().enumerate().filter(|(_, b)| f(b)).map(|(i, _)| i).collect();

@@ -51,7 +51,7 @@ use rand::seq::IndexedRandom;
 
 use crate::randomize::maze::item_keys::Key;
 use crate::randomize::maze::key_sites::{self, KeySite};
-use crate::randomize::maze::{Gate, GlobalState, KeySource};
+use crate::randomize::maze::{Gate, GateTarget, GlobalState, KeySource};
 use crate::randomize::overworld::build::BuildResult;
 use crate::rom::Rom;
 
@@ -165,6 +165,7 @@ pub(crate) fn place<R: Rng>(
         // Only sites the stall already reached. This is the whole guarantee.
         let reachable: Vec<usize> =
             (0..sites.len()).filter(|&i| reach.contains(sites[i].pos)).collect();
+        let reachable = own_group_first(state, &sites, reachable, gi);
 
         match reachable.choose(rng) {
             Some(&i) => {
@@ -179,6 +180,25 @@ pub(crate) fn place<R: Rng>(
 
     debug_assert!(false, "key placement did not settle in {MAX_PASSES} passes");
     out
+}
+
+/// Narrow `reachable` to the sites in gate `gi`'s own Maze Lite group, unless
+/// that leaves none.
+///
+/// The stalled reach never includes a later group, so a key can never land
+/// beyond its gate either way. This only stops it landing in an *earlier*
+/// group, which would send the player back. In the Full maze every site
+/// shares the gate's group, so nothing is narrowed and the draw is unchanged.
+fn own_group_first(
+    state: &GlobalState,
+    sites: &[KeySite],
+    reachable: Vec<usize>,
+    gi: usize,
+) -> Vec<usize> {
+    let GateTarget::Canoe(world) = state.gates[gi].target;
+    let near: Vec<usize> =
+        reachable.iter().copied().filter(|&i| state.same_group(sites[i].pos.0, world)).collect();
+    if near.is_empty() { reachable } else { near }
 }
 
 /// Make sure every surviving gate's keys exist somewhere reachable.
@@ -216,6 +236,7 @@ fn ensure_available<R: Rng>(
         for key in missing {
             let reachable: Vec<usize> =
                 (0..sites.len()).filter(|&i| reach.contains(sites[i].pos)).collect();
+            let reachable = own_group_first(state, sites, reachable, gi);
             match reachable.choose(rng) {
                 Some(&i) => {
                     let site = sites.swap_remove(i);
@@ -242,7 +263,6 @@ mod tests {
     use rand_chacha::ChaCha8Rng;
 
     use super::*;
-    use crate::randomize::maze::GateTarget;
     use crate::randomize::maze::key_sites::test_support::{load_rom, one_maze};
 
     /// The first seed in `0..60` whose maze genuinely needs the boat, with
