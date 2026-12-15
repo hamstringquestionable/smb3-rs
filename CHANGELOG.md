@@ -9,6 +9,8 @@ deploys.
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-15
+
 ### Added
 
 - Special Suits: new suits for Wild Suit Blocks, in the slot that otherwise
@@ -32,7 +34,6 @@ deploys.
 
 - A Tanooki statue that grabs a Frog or Hammer Suit no longer stays a gray
   statue for good, unable to enter pipes (the vanilla 7-8 softlock).
-
 - Blowing the warp whistle while standing at the very left or right edge of
   the map screen (the canoe can reach it in World 7) no longer loops the
   tornado forever.
