@@ -4170,6 +4170,14 @@ fn maze_lite_seed_groups() {
     for (from, to) in state.pad_edges().iter().filter(|(a, b)| a < b) {
         eprintln!("  pad W{} {:?} <-> W{} {:?}", from.0 + 1, from.1, to.0 + 1, to.1);
     }
+    for f in &state.exiles {
+        let pos = state.worlds[f.world]
+            .slots
+            .iter()
+            .find(|s| s.kind == SlotKind::Fortress && s.section == f.section)
+            .map(|s| s.pos);
+        eprintln!("  World 8 fortress moved to internal W{} at {pos:?}", f.world + 1);
+    }
 }
 
 /// [`maze_lite_group_census`] through the shipping pipeline: `LITE_FLAGS` over

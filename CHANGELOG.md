@@ -22,7 +22,10 @@ deploys.
 - Maze Lite (World Maze → Maze Size): the worlds come in small groups along
   the route, mostly pairs, with World 8 on its own. Warp pads and locks only
   join worlds in the same group, and the airship out of a group's last world
-  is the only way on to the next.
+  is the only way on to the next. Every group takes at least a few levels to
+  get through. One or two of World 8's fortresses can turn up early, in an
+  earlier world, on the beta fortress tile: beat one there and it opens a lock
+  or bridge in World 8.
 
 ### Changed
 
