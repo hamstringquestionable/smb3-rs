@@ -2195,8 +2195,11 @@ to play now or come back for.
   as a wall leaves everything else reachable — a spur or a side branch, not a
   corridor. One walk per candidate.
 - *The army sprites stay in World 8.* They are cosmetic over the node beneath
-  (the tank already sits on a level slot), so a fort-sprite whose fortress
-  left falls back to a level cell — preferring the levels that came in.
+  (the tank already sits on a level slot). With forts gone, World 8 has fewer
+  fortress cells than fortress looks (the plain fortress tile and three fort
+  sprites), so which looks keep a cell is drawn at random, and a sprite that
+  loses out sits on a level cell. Placing the sprites first-come had always
+  hidden the plain fortress, so every moved fort looked like World 8's own.
   `writer::sprites::pick_w8_sprite_positions` is the one place that changes.
 - It lifts, in Lite only, the "World 8 keeps 4 and 4" rule `relocate`
   documents. That rule existed for W8's readability; the owner chose to drop

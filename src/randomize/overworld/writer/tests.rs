@@ -2016,3 +2016,52 @@ fn an_unsatisfiable_pin_is_reported() {
         "the slot should still have been dealt an ordinary level"
     );
 }
+
+/// **With forts moved out of World 8, which looks keep a fortress cell is
+/// random.** Maze Lite can leave World 8 two or three fortress cells for its
+/// four fortress looks: the plain fortress tile and three fort sprites. Each
+/// look must sometimes lose its cell, the plain fortress included, or a moved
+/// fort always reads as World 8's own. With all four cells home, the three
+/// sprites cover three of them and the plain fortress shows on the fourth.
+#[test]
+fn w8_fortress_looks_lose_their_cells_at_random() {
+    let Some(rom) = load_rom() else { return };
+    let catalog = node_catalog::NodeCatalog::build(&rom, false);
+    let pickup = standard_pickup(&rom, &catalog);
+    let data = OverworldData { pickup: &pickup, catalog: &catalog };
+    let mut rng = ChaCha8Rng::seed_from_u64(42);
+    let build = overworld::build::build(&rom, &data, &mut rng, standard_build_flags());
+    let mut assignments = assign_pool(&build, &data, &mut rng, WriteFlags::default());
+    let mut wa = assignments.swap_remove(7);
+    assert_eq!(wa.fortress.len(), 4, "vanilla World 8 has four fortress cells");
+    let fort_sprites: Vec<usize> =
+        sprites::W8_ARMY_SPRITES.iter().filter(|s| s.1).map(|s| s.0).collect();
+
+    // Descending, so each pass truncates what the last one kept.
+    for cells in [4, 3, 2] {
+        wa.fortress.truncate(cells);
+        let forts: HashSet<(usize, usize)> = wa.fortress.iter().map(|a| a.pos).collect();
+        // Index 0..3: a fort sprite lost its cell; index 3: the plain fortress did.
+        let mut lost = [0usize; 4];
+        for seed in 0..200 {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed);
+            let placed = pick_w8_sprite_positions(&wa, &build.worlds[7], &mut rng);
+            let on_fort: Vec<usize> =
+                placed.iter().filter(|(_, p)| forts.contains(p)).map(|&(s, _)| s).collect();
+            assert!(on_fort.len() <= cells, "{cells} cells: two sprites share a fortress");
+            for (i, s) in fort_sprites.iter().enumerate() {
+                lost[i] += usize::from(!on_fort.contains(s));
+            }
+            // The plain fortress lost out when sprites fill every cell.
+            lost[3] += usize::from(on_fort.len() == cells);
+        }
+        if cells == 4 {
+            assert_eq!(lost, [0; 4], "four cells: every look keeps one");
+        } else {
+            assert!(
+                lost.iter().all(|&n| n > 0),
+                "{cells} cells: some look never lost out: {lost:?}"
+            );
+        }
+    }
+}

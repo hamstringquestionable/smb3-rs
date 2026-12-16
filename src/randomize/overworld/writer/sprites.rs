@@ -8,7 +8,7 @@ use crate::randomize::overworld::sprite_slots::{SpriteKind, WorldSprites};
 
 /// W8 army sprite definitions: (map_object_slot, is_fortress).
 /// Tank goes on a level slot, the other 3 go on fortress slots.
-const W8_ARMY_SPRITES: &[(usize, bool)] = &[
+pub(super) const W8_ARMY_SPRITES: &[(usize, bool)] = &[
     (0, false), // Tank sprite (ID $0E) → level slot; moved into slot 0 by the build
     (3, true),  // Navy/Battleship sprite (ID $0D) → fortress slot
     (4, true),  // Air Force sprite (ID $0F) → fortress slot
@@ -26,8 +26,12 @@ const HB_SPRITE_IDS: [u8; 4] = [0x03, 0x04, 0x05, 0x06];
 /// to learn K". Seeds without a pyramid filter nothing, so their shuffle is
 /// unchanged.
 ///
-/// A fortress sprite with no fortress cell left falls back to a level cell,
-/// under the same filter as the tank: see `exile_w8_forts` in `maze::relocate`.
+/// **When Maze Lite moved forts out** (`exile_w8_forts` in `maze::relocate`),
+/// World 8 has fewer fortress cells than its four fortress looks: the plain
+/// fortress tile and the three fort sprites. Which looks keep a fortress cell
+/// is then drawn at random, so the plain fortress is as likely to stay as any
+/// sprite. A sprite that loses out sits on a level cell, under the same filter
+/// as the tank. With all four forts home, nothing extra is drawn.
 pub(super) fn pick_w8_sprite_positions<R: Rng>(
     wa_w8: &WorldAssignments,
     built_w8: &BuiltWorld,
@@ -42,17 +46,29 @@ pub(super) fn pick_w8_sprite_positions<R: Rng>(
         wa_w8.level.iter().map(|a| a.pos).filter(|&pos| !is_pyramid(pos)).collect();
     level_positions.as_mut_slice().shuffle(rng);
 
+    // The fort sprites that get a fortress cell. With a fort gone, the plain
+    // fortress tile (`None`) competes for the cells left like any sprite.
+    let fort_sprites: Vec<usize> =
+        W8_ARMY_SPRITES.iter().filter(|&&(_, fort)| fort).map(|&(slot, _)| slot).collect();
+    let on_forts: Vec<usize> = if fort_positions.len() > fort_sprites.len() {
+        fort_sprites
+    } else {
+        let mut looks: Vec<Option<usize>> =
+            fort_sprites.into_iter().map(Some).chain([None]).collect();
+        looks.shuffle(rng);
+        looks.into_iter().take(fort_positions.len()).flatten().collect()
+    };
+
     let mut fort_iter = fort_positions.into_iter();
     let mut level_iter = level_positions.into_iter();
 
     let mut result = Vec::new();
     for &(sprite_slot, is_fortress) in W8_ARMY_SPRITES {
-        // A fort-sprite with no fortress cell left takes a level instead: Maze
-        // Lite can move up to two of World 8's four fortresses out, and the
+        // A fort-sprite that drew no fortress cell takes a level instead: the
         // sprites are cosmetic over whatever node is under them (the tank
-        // always sits on a level). With four forts this never fires.
-        let pos = if is_fortress {
-            fort_iter.next().or_else(|| level_iter.next())
+        // always sits on a level). With four forts every fort-sprite draws one.
+        let pos = if is_fortress && on_forts.contains(&sprite_slot) {
+            fort_iter.next()
         } else {
             level_iter.next()
         };
