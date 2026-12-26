@@ -38,10 +38,11 @@ use crate::randomize::overworld::map_walker::{walk_reachable, walk_reachable_blo
 /// moved and the decision is worth revisiting rather than assuming.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum PadRole {
-    /// Tile in the start region, reachable with zero keys. This is how a world
-    /// satisfies invariant 3 when its airship path is gated — which is almost
-    /// always, since the target is ungated by terrain alone only 7.8% of the
-    /// time.
+    /// Tile in the start region, reachable with zero keys. Never requested:
+    /// the placer asks for Shortcut or Free, and Hub survives as what a granted
+    /// tile is reported as, for the census. It used to be the safety claim for
+    /// a world whose start region was trapped, retired 2026-12-26 after a
+    /// census found it never fired.
     Hub,
     /// Tile behind a lock — reachable, but only later. A shortcut that opens as
     /// the run progresses.
@@ -69,8 +70,7 @@ pub(crate) struct WorldTerrain {
     /// Whether the world's own target is reachable from the start with every
     /// lock closed — invariant 3's first and cheapest satisfier, and measured
     /// to happen only 7.8% of the time. Test-only: the census reads it, the
-    /// placer does not (it asks `start_region_escapable`, which is the property
-    /// that actually matters).
+    /// placer does not.
     #[cfg(test)]
     pub(crate) target_ungated: bool,
 }
