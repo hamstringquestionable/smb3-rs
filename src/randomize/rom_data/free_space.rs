@@ -504,8 +504,10 @@ pub const FREE_SPACE_ALLOCATIONS: &[FreeSpaceAlloc] = &[
     fs(
         0x03FE6,
         20,
-        &["shell_suit"],
-        "Shell Suit: the Big ? Shell box's suit comes out upside-down (20 reserved, 16 used)",
+        // Two owners, one per seed, like the row at 0x0386A above.
+        &["shell_suit", "block_spawn"],
+        "Shell Suit: the Big ? Shell box's suit comes out upside-down (16 used); or, under \
+         power-up gates, Wild small Mario's mushroom-or-1-up (16 used) — 20 reserved",
     ),
     fs(0x03FD0, 22, &["koopalings"], "koopa_x_clamp: keep the Koopaling's X on screen"),
     fs(0x0400A, 6, &["koopalings"], "koopa_jump_base: Koopaling_JumpYVelsBase for hit counts 0-5"),
@@ -1213,6 +1215,12 @@ pub(crate) const FS_KOOPA_FIRE_PRESET: usize = 0x0385E; // 12 bytes
 // that JSRs it.
 pub(crate) const FS_SUIT_PICK: usize = 0x0386A; // 38 reserved, 38 used (CPU $B85A)
 
+// PRG001 - under power-up gates, what a Wild suit block gives small Mario: the
+// mushroom once the Mushroom key is found, a 1-up before (`items::block_spawn`).
+// Shares its bytes with FS_SHELL_FLIP, one per seed, as FS_SUIT_PICK does
+// with FS_SHELL_GRANT.
+pub(crate) const FS_SMALL_PICK: usize = 0x03FE6; // 20 reserved, 16 used (CPU $BFD6)
+
 // PRG005 - the Big ? box gate (`maze::powerup_gate`): BigQBlock_Open JSRs it
 // before the prize emerges. prg005.asm ends "Rest of ROM bank was empty"
 // after its last RTS at $BFC5, so the tail is unreferenced filler.
@@ -1752,6 +1760,7 @@ mod free_space_tests {
             (FS_KOOPA_JUMP_BASE, "FS_KOOPA_JUMP_BASE"),
             (FS_KOOPA_FIRE_PRESET, "FS_KOOPA_FIRE_PRESET"),
             (FS_SUIT_PICK, "FS_SUIT_PICK"),
+            (FS_SMALL_PICK, "FS_SMALL_PICK"),
             (FS_BIGQ_GATE, "FS_BIGQ_GATE"),
             (FS_KOOPA_X_CLAMP, "FS_KOOPA_X_CLAMP"),
             (FS_POISON_MUSHROOM, "FS_POISON_MUSHROOM"),
