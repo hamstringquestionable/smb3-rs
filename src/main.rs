@@ -942,7 +942,11 @@ fn print_summary(options: &Options, seed: u64, output_path: &std::path::Path) {
     eprintln!("  8s are Wild: {}", tri_str(options.eights_are_wild));
     eprintln!("  Antechamber shuffle: {}", tri_str(options.antechamber_shuffle));
     eprintln!("  Suit blocks: {:?}", options.suit_blocks);
-    eprintln!("  Special suits: {:?}", options.special_suits);
+    // Power-up Gates turns them off in the pipeline; say so, not what was asked.
+    let gated = options.world_maze && options.powerup_gates;
+    let special_off = gated && options.special_suits != SpecialSuits::Off;
+    let special = if special_off { " (off: Power-up Gates)" } else { "" };
+    eprintln!("  Special suits: {:?}{special}", options.special_suits);
     eprintln!(
         "  Piranha shuffle: {}",
         match options.piranha_shuffle {
