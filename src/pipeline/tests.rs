@@ -164,8 +164,18 @@ fn audit_options() -> Options {
         // Wild, so the Shell Suit's allocations are written whatever Big ?
         // Blocks says; Wild writes every allocation On does.
         suit_blocks: SuitBlocks::Wild,
+        // Off here, so the Shell Suit is on: the two never share a seed, and
+        // the audit runs again with the gates for their arm (`audit_arms`).
+        powerup_gates: false,
         ..all_on_options()
     }
+}
+
+/// The audit's runs. Power-up Gates turns the Shell Suit off and takes one of
+/// its allocations, so no one run writes every allocation: each arm must be
+/// clean, and every allocation must be written by at least one.
+fn audit_arms() -> [Options; 2] {
+    [audit_options(), Options { powerup_gates: true, ..audit_options() }]
 }
 
 /// Cross-check `FREE_SPACE_ALLOCATIONS` against a real run: every byte written
@@ -180,17 +190,21 @@ fn audit_options() -> Options {
 fn free_space_audit_matches_registry() {
     use crate::randomize::rom_data::{audit_free_space, format_free_space_report};
 
-    let Some(mut rom) = make_test_rom() else {
+    let Some(vanilla) = make_test_rom() else {
         eprintln!("SKIP: requires the ROM, which is not included in the repo");
         return;
     };
-    randomize(&mut rom, 0xA11C0DE, &audit_options());
+    let mut usages = Vec::new();
+    for options in audit_arms() {
+        let mut rom = vanilla.clone();
+        randomize(&mut rom, 0xA11C0DE, &options);
+        println!("{}", format_free_space_report(&rom));
+        usages.push(audit_free_space(&rom));
+    }
 
-    let usage = audit_free_space(&rom);
-    println!("{}", format_free_space_report(&rom));
-
-    let problems: Vec<String> = usage
+    let problems: Vec<String> = usages
         .iter()
+        .flatten()
         .filter(|u| u.is_problem())
         .map(|u| {
             let foreign: Vec<String> =
@@ -222,9 +236,11 @@ fn free_space_audit_matches_registry() {
     // nothing passes — the trap that made the overworld baseline vacuous for
     // hammer_breaks. Every allocation must be exercised for the check above to
     // mean anything, so assert that rather than trusting it.
-    let untouched: Vec<String> = usage
+    let untouched: Vec<String> = usages[0]
         .iter()
-        .filter(|u| u.used == 0)
+        .enumerate()
+        .filter(|&(i, _)| usages.iter().all(|usage| usage[i].used == 0))
+        .map(|(_, u)| u)
         .map(|u| {
             format!(
                 "0x{:05X} {} (owner '{}')",
@@ -237,7 +253,7 @@ fn free_space_audit_matches_registry() {
     assert!(
         untouched.is_empty(),
         "these allocations saw no writes, so the audit above proved nothing about them.\n\
-         Turn the owning feature on in audit_options(), or (if the write is seed-dependent)\n\
+         Turn the owning feature on in audit_arms(), or (if the write is seed-dependent)\n\
          pick a seed that exercises it:\n  {}",
         untouched.join("\n  "),
     );
@@ -522,6 +538,7 @@ fn flag_key_per_option_round_trip() {
         ("boom_boom_room", Box::new(|o| o.boom_boom_room = !o.boom_boom_room)),
         ("faster_arrow_lifts", Box::new(|o| o.faster_arrow_lifts = !o.faster_arrow_lifts)),
         ("tricky_spots", Box::new(|o| o.tricky_spots = !o.tricky_spots)),
+        ("powerup_gates", Box::new(|o| o.powerup_gates = !o.powerup_gates)),
         ("world_order", Box::new(|o| o.world_order = !o.world_order)),
         ("big_q_blocks", Box::new(|o| o.big_q_blocks = !o.big_q_blocks)),
         ("shuffle_airships", Box::new(|o| o.shuffle_airships = !o.shuffle_airships)),
@@ -1191,6 +1208,7 @@ fn all_off_options() -> Options {
         maze_wands_min: 2,
         maze_wands_max: 6,
         item_gates: false,
+        powerup_gates: false,
         uncapped_pad_jumps: false,
         hidden_worlds: false,
         maze_lite: false,
@@ -1286,6 +1304,7 @@ fn all_on_options() -> Options {
         maze_wands_min: 2,
         maze_wands_max: 6,
         item_gates: true,
+        powerup_gates: true,
         uncapped_pad_jumps: true,
         hidden_worlds: true,
         maze_lite: true,
@@ -2938,6 +2957,8 @@ fn wild_suit_blocks_build_with_their_neighbours() {
                 special_suits,
                 modern_powerups,
                 poison_mushrooms: true,
+                // Off: they turn the Shell off (`the_shell_suit_needs_wild_or_big_q_blocks`).
+                powerup_gates: false,
                 ..all_on_options()
             };
             randomize(&mut rom, 7, &o);
@@ -2953,16 +2974,18 @@ fn wild_suit_blocks_build_with_their_neighbours() {
 
 /// Special Suits needs something to hand the Shell out: Wild Suit Blocks or
 /// Big ? Blocks. All-on asks for the Shell with Suit Blocks On, so Big ?
-/// Blocks alone decides it.
+/// Blocks alone decides it. Power-up Gates
+/// turns it off whatever the rest says.
 #[test]
 fn the_shell_suit_needs_wild_or_big_q_blocks() {
-    for big_q_blocks in [false, true] {
+    for (big_q_blocks, powerup_gates) in [(false, false), (true, false), (true, true)] {
         let Some(mut rom) = make_test_rom() else { return };
-        let o = Options { big_q_blocks, ..all_on_options() };
+        let o = Options { big_q_blocks, powerup_gates, ..all_on_options() };
         assert_eq!((o.suit_blocks, o.special_suits), (SuitBlocks::On, crate::SpecialSuits::Shell));
         randomize(&mut rom, 3, &o);
         let installed = crate::randomize::items::shell_suit::installed(&rom);
-        assert_eq!(installed, big_q_blocks, "big_q_blocks {big_q_blocks}");
+        let want = big_q_blocks && !powerup_gates;
+        assert_eq!(installed, want, "big_q_blocks {big_q_blocks} gates {powerup_gates}");
     }
 }
 
