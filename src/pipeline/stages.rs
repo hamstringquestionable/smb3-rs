@@ -765,6 +765,12 @@ pub(super) fn maze_model(
             let keyed = powerup_gate::keyed_powerups(options.modern_powerups);
             let plan = powerup_placement::place(&mut state, &requests, &keyed, &avoid, &mut rng);
             powerup_placement::mark(build, &requests, &plan);
+            // Test builds only: hand the placement and the maze it left to
+            // `powerup_gates_census`, which measures what real seeds ship.
+            #[cfg(test)]
+            powerup_placement::LAST_PLACEMENT.with(|slot| {
+                *slot.borrow_mut() = Some((requests.clone(), plan.clone(), state.clone()));
+            });
             powerup_keys = plan.keys;
         }
         MazeModel { state, wands, gated, pyramid, world_obelisk, powerup_keys }

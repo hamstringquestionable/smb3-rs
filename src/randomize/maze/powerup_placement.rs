@@ -121,6 +121,16 @@ pub(crate) struct Plan {
 /// else in the seed.
 pub(crate) const POWERUP_GATES_SALT: u64 = 0x5055_505F_4741_5445; // "PUP_GATE"
 
+#[cfg(test)]
+thread_local! {
+    /// The last pipeline run's gate requests, placement and the maze it left
+    /// (gates installed, keys as sources), so `powerup_gates_census` measures
+    /// what a real seed ships. Filled by `pipeline::stages::maze_model`.
+    pub(crate) static LAST_PLACEMENT: std::cell::RefCell<
+        Option<(Vec<GateRequest>, Plan, GlobalState)>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
 /// Belt and braces: every pass places a key or drops a gate.
 const MAX_PASSES: usize = 64;
 
@@ -573,5 +583,111 @@ mod tests {
         assert!(plan.keys.iter().all(|k| k.1 != obelisk));
         let walled: HashSet<MazePos> = [obelisk].into();
         assert!(state.spheres_with_blocked(&walled).solvable, "a key needs the obelisk");
+    }
+    /// **Power-up gates on the seeds the pipeline ships, Full maze against
+    /// Maze Lite**, classic and Modern Power-ups. Through the real pipeline
+    /// (`LAST_PLACEMENT`), so Lite's groups, the obelisks and Friendlier's
+    /// removals are all in it. Per arm: gates asked for, placed, dropped;
+    /// power-ups with no key level; seeds the solver cannot finish; gates on
+    /// required cells; and for each gate's key, whether it sits in the gate's
+    /// own group, an earlier one (a whistle trip back, if it was skipped) or a
+    /// later one (`s-later`: seeds with one). Group ids follow play order
+    /// (`lite::groups`).
+    ///
+    /// ```sh
+    /// CENSUS_SEEDS=200 cargo test --release --lib powerup_gates_census \
+    ///     -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore]
+    fn powerup_gates_census() {
+        let Ok(bytes) = std::fs::read("roms/Super Mario Bros. 3 (USA) (Rev 1).nes") else {
+            eprintln!("SKIP: requires the ROM");
+            return;
+        };
+        let seeds: u64 =
+            std::env::var("CENSUS_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(50);
+        eprintln!("\n=== Power-up gates through the pipeline, {seeds} seeds ===");
+        eprintln!(
+            "{:<16} {:>5} {:>6} {:>5} {:>7} {:>6} {:>6} {:>8} {:>6} {:>6} {:>6} {:>7} {:>5} {:>7}",
+            "arm",
+            "asked",
+            "placed",
+            "drop",
+            "unkeyed",
+            "unwin",
+            "on-req",
+            "key-gate",
+            "same",
+            "earlier",
+            "later",
+            "s-later",
+            "in-W8",
+            "ms/seed"
+        );
+        for lite in [false, true] {
+            for modern in [false, true] {
+                let options = crate::Options {
+                    world_maze: true,
+                    powerup_gates: true,
+                    maze_lite: lite,
+                    modern_powerups: modern,
+                    ..crate::Options::default()
+                };
+                let (mut asked, mut placed, mut dropped, mut unkeyed) = (0, 0, 0, 0);
+                let (mut unwinnable, mut on_required, mut in_w8) = (0, 0, 0);
+                let (mut pairs, mut same, mut earlier, mut later) = (0, 0, 0, 0);
+                let mut back_seeds = 0;
+                let started = std::time::Instant::now();
+                for seed in 1..=seeds {
+                    crate::randomize_rom_with_overworld_capture(&bytes, seed, &options, None)
+                        .expect("the pipeline runs");
+                    let (requests, plan, state) = LAST_PLACEMENT
+                        .with(|slot| slot.borrow_mut().take())
+                        .expect("the pipeline placed power-up gates");
+                    asked += requests.len();
+                    placed += plan.gates.len();
+                    dropped += plan.dropped.len();
+                    unkeyed += plan.unkeyed.len();
+                    unwinnable += usize::from(!state.spheres().solvable);
+                    let w8_group = state.group[rom_data::W8_IDX];
+                    let later_before = later;
+                    for &(ri, cell) in &plan.gates {
+                        let blocked: HashSet<MazePos> = [cell].into();
+                        on_required += usize::from(!state.spheres_with_blocked(&blocked).solvable);
+                        in_w8 += usize::from(state.group[cell.0] == w8_group);
+                        for p in &requests[ri].needs {
+                            let Some(&(_, key)) = plan.keys.iter().find(|k| k.0 == *p) else {
+                                continue;
+                            };
+                            pairs += 1;
+                            let (k, g) = (state.group[key.0], state.group[cell.0]);
+                            match k.cmp(&g) {
+                                std::cmp::Ordering::Equal => same += 1,
+                                std::cmp::Ordering::Less => earlier += 1,
+                                std::cmp::Ordering::Greater => later += 1,
+                            }
+                        }
+                    }
+                    back_seeds += usize::from(later > later_before);
+                }
+                let ms = started.elapsed().as_secs_f64() * 1000.0 / seeds as f64;
+                let arm = format!(
+                    "{}, {}",
+                    if lite { "Lite" } else { "Full" },
+                    if modern { "Modern" } else { "classic" }
+                );
+                eprintln!(
+                    "{arm:<16} {asked:>5} {placed:>6} {dropped:>5} {unkeyed:>7} {unwinnable:>6} \
+                     {on_required:>6} {pairs:>8} {same:>6} {earlier:>6} {later:>6} {back_seeds:>7} \
+                     {in_w8:>5} {ms:>7.0}"
+                );
+            }
+        }
+        eprintln!(
+            "  on-req = gates whose cell, walled, leaves the maze unwinnable; key-gate = one per\n  \
+             key a placed gate needs; same/earlier/later = the key's group against the gate's;\n  \
+             in-W8 = gates in World 8's group (all of them in the Full maze)"
+        );
     }
 }
