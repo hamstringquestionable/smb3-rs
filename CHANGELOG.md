@@ -19,6 +19,11 @@ deploys.
   earlier world; beat one there and it opens a lock or bridge in World 8.
   With Hints on, they wear the beta fortress tile.
 
+### Fixed
+
+- Item Gates: the canoe now waits out on the water, clear of every dock.
+  On generated maps it could end up somewhere odd, such as beside another dock.
+
 ## [3.4.0] - 2026-12-15
 
 ### Added

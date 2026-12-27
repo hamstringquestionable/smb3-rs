@@ -48,10 +48,8 @@
 //! it can be installed over a finished ROM as well as a vanilla one — which is
 //! what `testrom` does.
 
-use crate::randomize::rom_data::{
-    FS_ANCHOR_USE, MAP_OBJ_IDS_MASTER, MAP_OBJ_XHIS_MASTER, MAP_OBJ_XLOS_MASTER, SOUND_QLEVEL1,
-    map_obj_slot_offset,
-};
+use crate::randomize::overworld::sprite_slots::{SpriteKind, WorldSprites};
+use crate::randomize::rom_data::{FS_ANCHOR_USE, MAP_TILE_GRIDS, SOUND_QLEVEL1, map_tile_offset};
 use crate::rom::Rom;
 
 // --- The dispatch vector ---------------------------------------------------
@@ -119,23 +117,41 @@ const ANCHOR_USE: [u8; 23] = [
 
 // --- The wall --------------------------------------------------------------
 
-/// `MAPOBJ_CANOE`, the map-object id the summon scans for.
-const MAPOBJ_CANOE: u8 = 0x10;
+/// Rows in one world-map screen (144 bytes = 9 rows of 16).
+const MAP_ROWS: usize = 9;
 
-/// Push every canoe one tile further from its dock.
+/// The four cells beside `(r, c)`. Off the top or left edge wraps to a huge
+/// index, which the bounds check in [`map_tile`] turns into `None`.
+fn sides((r, c): (usize, usize)) -> [(usize, usize); 4] {
+    [(r + 1, c), (r.wrapping_sub(1), c), (r, c + 1), (r, c.wrapping_sub(1))]
+}
+
+/// The map tile at `(r, c)` in `world`, or `None` off the grid.
+fn map_tile(rom: &Rom, world: usize, (r, c): (usize, usize)) -> Option<u8> {
+    (r < MAP_ROWS && c < MAP_TILE_GRIDS[world].columns)
+        .then(|| rom.read_byte(map_tile_offset(world, r, c)))
+}
+
+/// Water the canoe can sit on.
+fn is_water(tile: Option<u8>) -> bool {
+    tile.is_some_and(|t| (0x82..=0xA9).contains(&t))
+}
+
+/// Move every gated canoe to water no dock touches.
 ///
-/// Boarding is walking into the boat from the dock, so a canoe parked on the
-/// water cell *adjacent* to a dock is boardable on foot and the anchor gates
-/// nothing. One tile further out it is visible and unreachable — which is the
+/// Boarding is walking into the boat from a dock, so a canoe beside a dock is
+/// boardable on foot and the anchor gates nothing. Moved to water with no dock
+/// on any of its four sides it is visible and unreachable — which is the
 /// point: seeing the thing you cannot reach is what sends a player looking for
-/// an anchor, where an empty dock teaches nothing.
+/// an anchor. Once they have one, the summon calls the boat over from wherever
+/// it sits, so the spot needs no more logic than that.
 ///
-/// Both destinations are water and were checked: W3's boat sits at (6,21)
-/// beside the dock at (6,20) with (6,22) also water (`$8D`), and under `8s are
-/// Wild` W8's sits at (5,7) beside (5,6) with (5,8) water (`$8D`, written by
-/// that option's own tile edits).
+/// The spot is the nearest such cell, found by walking the water outward from
+/// the boat's berth, so the boat stays in its dock's own sea. (This used to be
+/// a blind one-column shift, which on a generated sea could land it against
+/// another dock or on land.) A boat with no such cell is left where it is.
 ///
-/// Scans for the id rather than naming slots, so it covers W3's vanilla slot
+/// Scans for the canoe rather than naming slots, so it covers W3's vanilla slot
 /// and the one `8s are Wild` adds without depending on which ran first —
 /// **but it must run after both**, or a boat placed later keeps its vanilla
 /// berth and that world's water is free to cross.
@@ -147,24 +163,33 @@ const MAPOBJ_CANOE: u8 = 0x10;
 /// decision rather than a whole-mode veto.
 fn move_canoes_offshore(rom: &mut Rom, gated: &[bool; 8]) {
     for world in (0..8).filter(|&w| gated[w]) {
-        for slot in 0..9 {
-            let id = rom.read_byte(map_obj_slot_offset(rom, MAP_OBJ_IDS_MASTER, world, slot));
-            if id != MAPOBJ_CANOE {
+        let mut sprites = WorldSprites::read(rom, world);
+        for slot in 0..sprites.entries.len() {
+            if sprites.entries[slot].kind() != SpriteKind::Canoe {
                 continue;
             }
-            // One grid column is 16 units of XLo; past the last column of a
-            // screen it carries into XHi. Done on the bytes rather than by
-            // decoding to (row, col) and back, so the row is untouched.
-            let xlo_off = map_obj_slot_offset(rom, MAP_OBJ_XLOS_MASTER, world, slot);
-            let xhi_off = map_obj_slot_offset(rom, MAP_OBJ_XHIS_MASTER, world, slot);
-            let xlo = rom.read_byte(xlo_off);
-            if xlo >= 0xF0 {
-                rom.write_byte(xlo_off, 0x00);
-                rom.write_byte(xhi_off, rom.read_byte(xhi_off) + 1);
-            } else {
-                rom.write_byte(xlo_off, xlo + 0x10);
+            let Some(berth) = sprites.entries[slot].grid_pos() else { continue };
+
+            // Walk the water outward from the berth, nearest cells first.
+            let mut seen = vec![berth];
+            let mut next = 0;
+            while next < seen.len() {
+                let cell = seen[next];
+                next += 1;
+                let touches_dock =
+                    sides(cell).iter().any(|&s| map_tile(rom, world, s) == Some(TILE_DOCK));
+                if !touches_dock {
+                    sprites.move_to(slot, cell);
+                    break;
+                }
+                for s in sides(cell) {
+                    if is_water(map_tile(rom, world, s)) && !seen.contains(&s) {
+                        seen.push(s);
+                    }
+                }
             }
         }
+        sprites.write(rom);
     }
 }
 
@@ -270,39 +295,33 @@ mod tests {
         assert_eq!(rom.read_range(vector, 2), &ANCHOR_USE_CPU.to_le_bytes()[..]);
     }
 
-    /// The boat has to end up somewhere the player cannot walk onto, and the
-    /// row has to survive the move — a boat that changes row is a boat beside
-    /// a different dock, or none.
+    /// Every gated boat ends up on water with no dock on its four sides.
     #[test]
-    fn canoes_move_one_column_and_keep_their_row() {
+    fn canoes_end_up_on_water_away_from_docks() {
         let Some(mut rom) = vanilla() else {
             eprintln!("SKIP: requires the ROM");
             return;
         };
-        let mut before = Vec::new();
+        apply(&mut rom, &[true; 8]);
+
+        let mut boats = 0;
         for world in 0..8 {
-            for slot in 0..9 {
-                let id = rom.read_byte(map_obj_slot_offset(&rom, MAP_OBJ_IDS_MASTER, world, slot));
-                if id == MAPOBJ_CANOE {
-                    let xlo = map_obj_slot_offset(&rom, MAP_OBJ_XLOS_MASTER, world, slot);
-                    let xhi = map_obj_slot_offset(&rom, MAP_OBJ_XHIS_MASTER, world, slot);
-                    before.push((world, slot, rom.read_byte(xlo), rom.read_byte(xhi)));
+            for pos in WorldSprites::read(&rom, world).positions(SpriteKind::Canoe) {
+                boats += 1;
+                assert!(
+                    is_water(map_tile(&rom, world, pos)),
+                    "world {world}: boat at {pos:?} not on water"
+                );
+                for s in sides(pos) {
+                    assert_ne!(
+                        map_tile(&rom, world, s),
+                        Some(TILE_DOCK),
+                        "world {world}: boat at {pos:?} touches a dock at {s:?}"
+                    );
                 }
             }
         }
-        assert!(!before.is_empty(), "vanilla has at least W3's canoe");
-
-        apply(&mut rom, &[true; 8]);
-
-        for (world, slot, xlo, xhi) in before {
-            let after_lo =
-                rom.read_byte(map_obj_slot_offset(&rom, MAP_OBJ_XLOS_MASTER, world, slot));
-            let after_hi =
-                rom.read_byte(map_obj_slot_offset(&rom, MAP_OBJ_XHIS_MASTER, world, slot));
-            let moved = (u16::from(after_hi) << 8 | u16::from(after_lo))
-                .wrapping_sub(u16::from(xhi) << 8 | u16::from(xlo));
-            assert_eq!(moved, 0x10, "world {world} slot {slot} moved {moved:#06X}, not one column");
-        }
+        assert!(boats > 0, "vanilla has at least W3's canoe");
     }
 }
 
