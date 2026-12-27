@@ -23,17 +23,21 @@
 //! up**. An odd site left over at the end is not placed at all — a pad with
 //! nothing to point at is a wasted arrival row and a dead end on the map.
 //!
-//! ## The allocation order, and why
+//! ## How sites are claimed
 //!
-//! The ids are spent in strict priority order, because the first claim is a
-//! safety obligation and the rest are flavour:
+//! Every world rolls how many pad tiles it wants, and the budget is dealt
+//! round-robin over a shuffled world order. Each claim asks, on a coin flip,
+//! for one of two roles:
 //!
-//! 1. **Hub pads**, for every world whose start region cannot be escaped with
-//!    what the player has on arrival. This is invariant 3, and it is the only
-//!    claim that can make a seed unplayable if it goes unmet.
-//! 2. **Shortcut pads**, behind a lock — the ones that make the graph a graph
-//!    rather than a chain.
-//! 3. **Free pads** with whatever is left.
+//! - **Shortcut**: a tile behind a lock, the kind that makes the graph a graph
+//!   rather than a chain.
+//! - **Free**: any site the world can host.
+//!
+//! There is no safety claim. A hub pad used to go first to any world whose
+//! start region `start_region_escapable` called trapped, but pads are planned
+//! before the key fill, while every lock is still keyed in its own world, and
+//! a census of 3,200 seeds over 32 flag arms (2026-12-26) found it never
+//! fired. Safety is the fill's job: every gate is keyed from the global start.
 //!
 //! A role is a request, not a contract: `W1` has no island, some worlds have no
 //! gated region, and the placer records what it actually granted so the
@@ -186,9 +190,6 @@ pub(crate) fn plan_pads<R: Rng>(state: &GlobalState, knobs: &Knobs, rng: &mut R)
 /// group is crossed with nothing played (start, pad, the partner world's
 /// airship), so the ordinary claims skip them. Empty for every other world, and
 /// for all of them in the Full maze.
-///
-/// A world whose start region is sealed still gets its hub pad there: the
-/// needy claims in [`claim_sites`] do not consult this.
 fn start_side_sites(
     state: &GlobalState,
     terrain: &[WorldTerrain],
@@ -227,10 +228,9 @@ fn classify_all(state: &GlobalState) -> Vec<WorldTerrain> {
 
 /// Claim pad TILES — where a pad may stand, and what role it was asked for.
 ///
-/// Safety first: a world whose start region cannot be escaped with what the
-/// player carries on arrival gets a hub site before anything else claims one.
-/// The rest of the budget is dealt round-robin over a shuffled world order so
-/// no world is systematically starved.
+/// Each world rolls how many it wants ([`PAD_WEIGHTS`]), and the budget is
+/// dealt round-robin over a shuffled world order so no world is systematically
+/// starved when the rolls add up to more than [`PAD_BUDGET`].
 fn claim_sites<R: Rng>(
     state: &GlobalState,
     terrain: &[WorldTerrain],
@@ -238,28 +238,9 @@ fn claim_sites<R: Rng>(
     rng: &mut R,
 ) -> Vec<Site> {
     let mut out: Vec<Site> = Vec::new();
-
-    let mut needy: Vec<usize> =
-        (0..state.worlds.len()).filter(|&wi| !state.start_region_escapable(wi)).collect();
-    needy.shuffle(rng);
-    for wi in needy {
-        if out.len() == PAD_BUDGET {
-            break;
-        }
-        if let Some(site) = claim_one(terrain, wi, PadRole::Hub, &out, &HashSet::new(), rng) {
-            out.push(site);
-        }
-    }
-
     let mut order: Vec<usize> = (0..state.worlds.len()).collect();
     order.shuffle(rng);
-    let mut want: Vec<usize> = order
-        .iter()
-        .map(|&wi| {
-            let rolled = roll_count(&PAD_WEIGHTS, rng);
-            rolled.saturating_sub(out.iter().filter(|s| s.world == wi).count())
-        })
-        .collect();
+    let mut want: Vec<usize> = order.iter().map(|_| roll_count(&PAD_WEIGHTS, rng)).collect();
     while out.len() < PAD_BUDGET && want.iter().any(|&n| n > 0) {
         let mut spent_this_round = false;
         for (slot, &wi) in order.iter().enumerate() {

@@ -1091,12 +1091,10 @@ impl Deal {
 
 /// Build a maze from eight finished worlds.
 ///
-/// The order is not arbitrary. Pads are planned first, because the fill's
-/// safety test asks whether a world's start region has an exit and a pad is
-/// one. The fill then moves keys around, re-testing that safety on every swap.
-/// Anything still unsafe afterwards gets a hub pad out of whatever budget is
-/// left — the last claim on the 16 ids, because by then it is the only one
-/// that can make a seed unplayable.
+/// The order is not arbitrary. Pads are planned first, because the key fill
+/// draws every key from what is reachable, and a pad changes what is. The
+/// fill's swap-search fallback also asks whether a world's start region has
+/// an exit, and a pad is one. No pad is added after the fill.
 ///
 /// `sealable_locks` is the writer's invariant, passed in rather than assumed:
 /// how many locks must still be ones the player can decline to open, so a

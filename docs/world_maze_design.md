@@ -1102,6 +1102,18 @@ also the transition signal the packed completion store already tests
    is held by the fill, `GAMEOVER_RETURN` and the permanent whistle. The
    planned roll makes up the count now; see "2026-10-31: pads paired by depth".
 
+   *Retired 2026-12-26: the hub-first claim.* The pre-fill half survived the
+   rescue's removal: `graph::claim_sites` still gave a hub pad first to any
+   world this check called trapped. It never fired. Pads are planned before
+   the fill, while every lock is still opened by a fortress in its own world,
+   and the builder makes each world beatable alone, so the check always
+   passes there. Counted through the pipeline over 3,200 seeds (100 a arm,
+   32 arms: Full / Lite x Standard / Uncapped reach x vanilla / generated
+   maps x item gates x Hammer Bro shuffle, every redeal included): zero hub
+   pads. Removing it left the output of every arm byte-identical. The check
+   itself lives on in the fill's swap-search fallback, which is the last
+   place it gates anything.
+
    **Measured, the correct form holds 800 of 800 world-seeds — 100%**, against
    55.4% for the charter's wording (`start_region_exit_rate`). So the
    start-region rule is a **cheap guard, not a placement phase**: the machinery
