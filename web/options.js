@@ -219,6 +219,8 @@ const TOAD_HOUSES = [
 const HAND_TRAP = { tiles: [1318, 1320, 1319, 1321], cols: 2, clear: 3, palette: [0x0F, 0x35, 0x25, 0x17] };
 // Pipe 0xBC ($E0 $EF / $E2 $FA). Its ground is already color 0.
 const PIPE_TILE = { tiles: [1504, 1519, 1506, 1530], cols: 2, palette: W1_PAL2 };
+// Dancing flower 0xBD ($2A-$2D): a power-up key level. Ground is color 3.
+const DANCING_FLOWER = { tiles: [1322, 1324, 1323, 1325], cols: 2, clear: 3, palette: W1_PAL2 };
 // Rock 0x51 ($0C-$0F).
 const ROCK_TILE = { tiles: [1292, 1294, 1293, 1295], cols: 2, clear: 3, palette: W1_PAL1 };
 // Completed-level panels: M ($88-$8B) and L ($DC-$DF). Ground is color 0.
@@ -586,6 +588,7 @@ export const SCHEMA = [
 	{ id: "powerup_gates", type: "bool", default: false,
 		label: "Power-up Gates",
 		tip: "Each power-up stays locked until you beat its key level, marked by a dancing flower. Until then its blocks give a coin or a 1-up instead. Toad Houses, chests and Hammer Bros still hand them out.",
+		icon: DANCING_FLOWER,
 		group: "maze", inFlagKey: true,
 		mode: "maze" },
 	{ id: "uncapped_pad_jumps", type: "bool", default: false,
