@@ -18,18 +18,16 @@ deploys.
   get through. One or two of World 8's fortresses can turn up early in an
   earlier world; beat one there and it opens a lock or bridge in World 8.
   With Hints on, they wear the beta fortress tile.
-- World Maze: Power-up Gates. Each power-up is locked until you beat its key
-  level, a dancing flower on a path. Until then, blocks that would give it give
-  a coin instead, a Big ? suit box gives 1-ups, and Suit Blocks only give suits
-  you've unlocked. Find the Mushroom first: without it, flower and leaf blocks
-  give a small player a coin, and Wild suit blocks a 1-up (not with Modern
-  Power-Ups). Beating a key level
-  plays the 1-up sound and shows what you unlocked in the middle card box. The
-  levels you can't finish without a power-up (6-5, 7-7, 7-F1 and 8-F) are
-  placed on your way whenever the maze allows, after their keys. Toad Houses,
-  chests and Hammer Bros still hand out power-ups. Special Suits are off
-  with it. The old Item Gates option is now called Anchor Gate; flag keys
-  keep their meaning.
+- World Maze: Power-up Gates. Each power-up stays locked until you beat its
+  key level, marked by a dancing flower. Until then its blocks give a coin, Big ?
+  suit boxes give 1-ups, and suit blocks only give what you've unlocked. Find
+  the Mushroom first: without it, small Mario gets a coin from flower and leaf
+  blocks and a 1-up from Wild suit blocks (not with Modern Power-Ups). Beating a
+  key level plays the 1-up sound and shows what you unlocked in the middle card
+  box. The levels you can't finish without a power-up (6-5, 7-7, 7-F1 and 8-F)
+  never come before their keys. Toad Houses, chests and Hammer Bros still hand
+  out power-ups. Special Suits are off with it. The old Item Gates option is
+  now called Anchor Gate; flag keys keep their meaning.
 
 ### Fixed
 

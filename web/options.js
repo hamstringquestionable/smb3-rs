@@ -585,7 +585,7 @@ export const SCHEMA = [
 		mode: "maze" },
 	{ id: "powerup_gates", type: "bool", default: false,
 		label: "Power-up Gates",
-		tip: "Each power-up is locked until you beat its key level, a dancing flower on a path. Until then, blocks that would give it give a coin instead, a Big ? suit box gives 1-ups, and Suit Blocks only give suits you've unlocked. Find the Mushroom first: without it, flower and leaf blocks give a small player a coin (not with Modern Power-Ups). The levels you can't finish without a power-up (6-5, 7-7, 7-F1 and 8-F) are placed on your way whenever the maze allows, after their keys. Toad Houses, chests and Hammer Bros still hand out power-ups. Special Suits are off.",
+		tip: "Each power-up stays locked until you beat its key level, marked by a dancing flower. Until then its blocks give a coin or a 1-up instead. Toad Houses, chests and Hammer Bros still hand them out.",
 		group: "maze", inFlagKey: true,
 		mode: "maze" },
 	{ id: "uncapped_pad_jumps", type: "bool", default: false,
@@ -2288,7 +2288,10 @@ export function applyPillFlavors() {
 		if (entry.noteWhen) {
 			const span = document.getElementById(`${domId(entry.id)}-note`);
 			const host = SCHEMA.find(s => s.id === entry.noteWhen.option);
-			if (span) span.hidden = !host || readValue(host) !== entry.noteWhen.value;
+			// The value the generator will get: a maze-only host is its default
+			// outside maze mode, whatever its switch shows.
+			const value = host && (isInert(host, currentMode()) ? host.default : readValue(host));
+			if (span) span.hidden = !host || value !== entry.noteWhen.value;
 		}
 		if (entry.warnWhenOn) {
 			const span = document.getElementById(`${domId(entry.id)}-warn`);

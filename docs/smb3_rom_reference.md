@@ -2492,24 +2492,47 @@ PUp_StarManFlash / LDY #8 / RTS` — `LATP_Star` with the marker index, so a
 suit block that comes out a star cycles like one. The spawn hook sees `$03`
 and swaps in the Starman or a suit object; see "Unused Group-0 Objects".
 
-**The power-up gate** (`maze::powerup_gate`, 2026-11-21, `testrom`-only) takes
-the 36 bytes of `LATP_Flower`, `LATP_Leaf` and `LATP_Star` (`$B7EC–$B80F`,
-file `0x117FC`). Each is reached only from its own `LATP_JumpTable` word, and
-the run ends exactly at `LATP_Coin` (`$B810`). Codes 1-3 are repointed at
-`$B7EE` and, with Suit Blocks on, code `B` at a `LDY #$0E` stub at `$B7EC`. The
-routine picks the vanilla product (a small player still gets the mushroom from
-a flower or leaf block, and star and suit ignore size), then shifts
-`maze_state::POWERUPS_FOUND` (`$7ADF`) right by the `Bouncer_PUp` index. Carry
-then holds bit `index - 1`, so the bits are flower `$02`, leaf `$04`, star
-`$08`, mushroom `$10` and suits `$80`. With carry clear the `BCC` lands on
-`LATP_Coin`. Things verified while writing it: the only caller
-(`prg008.asm:4985`) reads only `Y` on return, so `Temp_Var1` is free inside a
-handler, and `LATP_CoinCommon` overwrites both `Y` and `Temp_Var1`, so the coin
-path is indifferent to what it is entered with. Modern Power-ups' two operand
-writes (`0x11802`, `0x11810`) fall inside this run; the gate's Modern arm
-replaces `LDY Player_Suit` with `LDY #$01` instead.
+**The power-up gate** (`maze::powerup_gate`, 2026-11-21; the Power-up Gates
+option since 2026-12, rebased onto Wild and the Shell Suit) takes the 36 bytes
+of `LATP_Flower`, `LATP_Leaf` and `LATP_Star` (`$B7EC–$B80F`, file
+`0x117FC`). Each is reached only from its own `LATP_JumpTable` word, and the
+run ends exactly at `LATP_Coin` (`$B810`). Codes 1-3 are repointed at `$B7EE`;
+code `B` (suit blocks) is not touched here. The routine picks the vanilla
+product (a small player still gets the mushroom from a flower or leaf block,
+and the star ignores size), then shifts `maze_state::POWERUPS_FOUND` (`$7ADF`)
+right by the `Bouncer_PUp` index. Carry then holds bit `index - 1`, so the
+bits are flower `$02`, leaf `$04`, star `$08` and mushroom `$10`. With carry
+clear the `BCC` lands on `LATP_Coin`. Things verified while writing it: the
+only caller (`prg008.asm:4985`) reads only `Y` on return, so `Temp_Var1` is
+free inside a handler, and `LATP_CoinCommon` overwrites both `Y` and
+`Temp_Var1`, so the coin path is indifferent to what it is entered with.
+Modern Power-ups' two operand writes (`0x11802`, `0x11810`) fall inside this
+run; the gate's Modern arm replaces `LDY Player_Suit` with `LDY #$01` instead.
 
-**The unlock icon** (file `0x35815`, CPU `$B805`, PRG026) is what the on-clear
+**Suits have a bit each**: Tanooki `$20`, Frog `$40`, Hammer `$80`. They gate
+three things:
+
+- **Big ? suit boxes** (`FS_BIGQ_GATE`, PRG005 file `0x0BFD6`, `$BFC6`): a
+  `JSR` over `BigQBlock_Open`'s `LDY #5 / JSR BigQBlock_EmergePowerup`
+  (`$B6E5`). A box `$98`-`$9A` shifts `$7ADF` right by its ID less `$92`; with
+  the bit clear it becomes the 3-Up box `$94` before its prize emerges, and
+  vanilla's own 3-Up test pays three 1-ups. Boxes below `$98` (the 3-Up and the
+  unused `$95`-`$97`) are not gated.
+- **Suit blocks** (`items::block_spawn`): the spawn routine `JSR`s a 38-byte
+  pick (`FS_SUIT_PICK`, PRG001 `0x0386A`, `$B85A`) in place of its `AND #3` /
+  `AND #7` table read. A bits table after the pool keys each slot by what it
+  holds (Fire and Leaf by their own bits, the star by `$08`); the pick counts
+  `hash & 15` down over the unlocked slots, so duplicates keep their weight and
+  all-unlocked is exactly the ungated pick, and gives the 1-up past the pool
+  when none is unlocked.
+- **Wild's small Mario** (`FS_SMALL_PICK`, PRG001 `0x03FE6`, `$BFD6`, 16
+  bytes): the mushroom only with bit `$10`, a 1-up before.
+
+Both PRG001 runs are the Shell Suit's (`FS_SHELL_GRANT`, `FS_SHELL_FLIP`). The
+pipeline turns Special Suits off under the gates, so each run has one owner
+per seed.
+
+**The unlock icon** (file `0x3581D`, CPU `$B80D`, PRG026) is what the on-clear
 dispatcher calls instead of `StatusBar_Fill_World` when its table holds a
 power-up row. It rescans the table for that cell, and on a match queues two
 8-tile rows at `$2B36`/`$2B56` (`CardVStartU`/`L`'s first card): blank box,

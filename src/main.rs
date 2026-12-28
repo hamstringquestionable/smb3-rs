@@ -290,10 +290,11 @@ struct Cli {
     #[arg(long)]
     item_gates: bool,
 
-    /// Lock each power-up behind a key level, drawn as a dancing flower: its
-    /// blocks give a coin until that level is beaten. The levels that need a
-    /// power-up to finish sit on the way, after their keys. Requires
-    /// --world-maze; ignored without it.
+    /// Lock each power-up behind a key level, drawn as a dancing flower. Until
+    /// it is beaten, that power-up's blocks give a coin; Big ? suit boxes give
+    /// 1-ups and suit blocks only what is unlocked. Levels that need a power-up
+    /// to finish never come before their keys. Turns Special Suits off.
+    /// Requires --world-maze; ignored without it.
     #[arg(long)]
     powerup_gates: bool,
 

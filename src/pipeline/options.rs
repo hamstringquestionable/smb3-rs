@@ -640,14 +640,15 @@ pub struct Options {
     #[serde(default)]
     pub item_gates: bool,
     /// **Power-up gates**, the second item gate. `?` blocks, bricks, note and
-    /// wood blocks — and Big `[?]` boxes and suit blocks for the suits — give
-    /// nothing better than a coin until that power-up's **key level**, drawn
-    /// as the dancing flower, is beaten. A locked suit box becomes the 3-Up
-    /// box, and a suit block picks only from unlocked suits (a 1-Up when none
-    /// is). Without Modern Power-Ups a small player needs the Mushroom key
-    /// before flower and leaf blocks give anything. The levels that need a
-    /// power-up to finish (6-5, 7-7, 7-F1, 8-F) go on required map cells when
-    /// the maze allows, and every key they need comes before them. See
+    /// wood blocks give a coin until that power-up's **key level**, drawn as
+    /// the dancing flower, is beaten. A locked Big `[?]` suit box becomes the
+    /// 3-Up box, and a suit block (On or Wild) picks only from its unlocked
+    /// slots, a 1-Up when none is. Without Modern Power-Ups a small player
+    /// needs the Mushroom key: flower and leaf blocks give a coin and a Wild
+    /// suit block a 1-Up until then. The levels that need a power-up to finish
+    /// (6-5, 7-7, 7-F1, 8-F) are placed after every key they need; they are
+    /// not always on the castle route (`powerup_gates_census`). Turns
+    /// `special_suits` off: the gated suit pick takes the Shell's bytes. See
     /// `maze::powerup_gate` (the ROM side) and `maze::powerup_placement`.
     ///
     /// **Only read when `world_maze` is on**: the unlocks are maze SRAM, and a
