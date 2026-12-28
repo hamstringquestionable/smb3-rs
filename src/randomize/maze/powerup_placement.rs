@@ -589,7 +589,7 @@ mod tests {
     /// (`LAST_PLACEMENT`), so Lite's groups, the obelisks and Friendlier's
     /// removals are all in it. Per arm: gates asked for, placed, dropped;
     /// power-ups with no key level; seeds the solver cannot finish; gates on
-    /// required cells; and for each gate's key, whether it sits in the gate's
+    /// the castle route; and for each gate's key, whether it sits in the gate's
     /// own group, an earlier one (a whistle trip back, if it was skipped) or a
     /// later one (`s-later`: seeds with one). Group ids follow play order
     /// (`lite::groups`).
@@ -616,7 +616,7 @@ mod tests {
             "drop",
             "unkeyed",
             "unwin",
-            "on-req",
+            "on-route",
             "key-gate",
             "same",
             "earlier",
@@ -654,7 +654,11 @@ mod tests {
                     let later_before = later;
                     for &(ri, cell) in &plan.gates {
                         let blocked: HashSet<MazePos> = [cell].into();
-                        on_required += usize::from(!state.spheres_with_blocked(&blocked).solvable);
+                        // On the castle route: walled, the castle is out of reach. Not
+                        // `solvable`, which also needs every fort beatable, so a
+                        // walled fortress gate would always count.
+                        on_required +=
+                            usize::from(state.spheres_with_blocked(&blocked).goal_sphere.is_none());
                         in_w8 += usize::from(state.group[cell.0] == w8_group);
                         for p in &requests[ri].needs {
                             let Some(&(_, key)) = plan.keys.iter().find(|k| k.0 == *p) else {
@@ -685,7 +689,7 @@ mod tests {
             }
         }
         eprintln!(
-            "  on-req = gates whose cell, walled, leaves the maze unwinnable; key-gate = one per\n  \
+            "  on-route = gates whose cell, walled, puts the castle out of reach; key-gate = one per\n  \
              key a placed gate needs; same/earlier/later = the key's group against the gate's;\n  \
              in-W8 = gates in World 8's group (all of them in the Full maze)"
         );
