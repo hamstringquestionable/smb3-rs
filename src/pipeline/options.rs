@@ -639,6 +639,22 @@ pub struct Options {
     /// front of its own gate — see `canoe_gate` for the whole argument.
     #[serde(default)]
     pub item_gates: bool,
+    /// **Power-up gates**, the second item gate. `?` blocks, bricks, note and
+    /// wood blocks give a coin until that power-up's **key level**, drawn as
+    /// the dancing flower, is beaten. A locked Big `[?]` suit box becomes the
+    /// 3-Up box, and a suit block (On or Wild) picks only from its unlocked
+    /// slots, a 1-Up when none is. Without Modern Power-Ups a small player
+    /// needs the Mushroom key: flower and leaf blocks give a coin and a Wild
+    /// suit block a 1-Up until then. The levels that need a power-up to finish
+    /// (6-5, 7-7, 7-F1, 8-F) are placed after every key they need; they are
+    /// not always on the castle route (`powerup_gates_census`). Turns
+    /// `special_suits` off: the gated suit pick takes the Shell's bytes. See
+    /// `maze::powerup_gate` (the ROM side) and `maze::powerup_placement`.
+    ///
+    /// **Only read when `world_maze` is on**: the unlocks are maze SRAM, and a
+    /// key has to be reachable without the gate it opens.
+    #[serde(default)]
+    pub powerup_gates: bool,
     /// **Uncapped pad jumps.** Lifts the cap on how far apart in depth a
     /// telepad's two ends may be (`maze::graph::Knobs::pad_jump_cap`). It
     /// forces nothing: a pad's partner is still drawn at random from the legal
@@ -1028,6 +1044,7 @@ impl Default for Options {
             maze_wands_min: default_wandom_min(),
             maze_wands_max: default_wandom_max(),
             item_gates: false,
+            powerup_gates: false,
             uncapped_pad_jumps: false,
             hidden_worlds: false,
             maze_lite: false,

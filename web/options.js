@@ -579,8 +579,13 @@ export const SCHEMA = [
 		group: "maze", inFlagKey: true,
 		mode: "maze" },
 	{ id: "item_gates", type: "bool", default: false,
-		label: "Item Gates",
-		tip: "Ways forward can be locked behind an item you have to find first, and a seed always puts that item somewhere you can reach without it. Right now that means the water: canoes sit one tile offshore, and the only way to call one over is to use an Anchor while standing on a dock. The Anchor is never used up, so one opens every boat in every world, and Toad Houses can hand you one. Off, a boat waits at its dock and any dock summons it for free.",
+		label: "Anchor Gate",
+		tip: "The water is locked until you find an Anchor, and a seed always puts one somewhere you can reach without a boat. Canoes sit one tile offshore, and the only way to call one over is to use an Anchor while standing on a dock. The Anchor is never used up, so one opens every boat in every world, and Toad Houses can hand you one. Off, a boat waits at its dock and any dock summons it for free.",
+		group: "maze", inFlagKey: true,
+		mode: "maze" },
+	{ id: "powerup_gates", type: "bool", default: false,
+		label: "Power-up Gates",
+		tip: "Each power-up stays locked until you beat its key level, marked by a dancing flower. Until then its blocks give a coin or a 1-up instead. Toad Houses, chests and Hammer Bros still hand them out.",
 		group: "maze", inFlagKey: true,
 		mode: "maze" },
 	{ id: "uncapped_pad_jumps", type: "bool", default: false,
@@ -757,6 +762,7 @@ export const SCHEMA = [
 		label: "Special Suits",
 		tip: "New suits from Wild Suit Blocks and Big ? Blocks. Shell: a green Hammer Suit that stomps like a Kuribo's Shoe and walks on munchers, but throws no hammers. In a Big ? Block it comes out upside-down.",
 		icon: HAMMER_SUIT,
+		noteWhen: { option: "powerup_gates", value: true, text: "Off with Power-up Gates" },
 		enabledWhen: [{ suit_blocks: "wild" }, { big_q_blocks: true }], indent: true,
 		group: "items", inFlagKey: true },
 	{ id: "big_q_blocks", type: "bool", default: false,
@@ -2282,7 +2288,10 @@ export function applyPillFlavors() {
 		if (entry.noteWhen) {
 			const span = document.getElementById(`${domId(entry.id)}-note`);
 			const host = SCHEMA.find(s => s.id === entry.noteWhen.option);
-			if (span) span.hidden = !host || readValue(host) !== entry.noteWhen.value;
+			// The value the generator will get: a maze-only host is its default
+			// outside maze mode, whatever its switch shows.
+			const value = host && (isInert(host, currentMode()) ? host.default : readValue(host));
+			if (span) span.hidden = !host || value !== entry.noteWhen.value;
 		}
 		if (entry.warnWhenOn) {
 			const span = document.getElementById(`${domId(entry.id)}-warn`);

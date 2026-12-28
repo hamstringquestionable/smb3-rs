@@ -290,6 +290,14 @@ struct Cli {
     #[arg(long)]
     item_gates: bool,
 
+    /// Lock each power-up behind a key level, drawn as a dancing flower. Until
+    /// it is beaten, that power-up's blocks give a coin; Big ? suit boxes give
+    /// 1-ups and suit blocks only what is unlocked. Levels that need a power-up
+    /// to finish never come before their keys. Turns Special Suits off.
+    /// Requires --world-maze; ignored without it.
+    #[arg(long)]
+    powerup_gates: bool,
+
     /// Let a telepad join any two depths of the maze rather than capping the
     /// jump. Allows big jumps, does not force them, but they become common:
     /// routes run about a level shorter. Requires --world-maze.
@@ -746,6 +754,7 @@ fn build_options(cli: &Cli) -> Options {
             maze_wands_min: cli.wandom_min,
             maze_wands_max: cli.wandom_max,
             item_gates: cli.item_gates,
+            powerup_gates: cli.powerup_gates,
             uncapped_pad_jumps: cli.uncapped_pad_jumps,
             hidden_worlds: cli.hidden_worlds,
             maze_lite: cli.maze_lite,
@@ -886,6 +895,10 @@ fn print_summary(options: &Options, seed: u64, output_path: &std::path::Path) {
             "  Item gates: {}",
             if options.item_gates { "on (boats need an Anchor)" } else { "off" }
         );
+        eprintln!(
+            "  Power-up gates: {}",
+            if options.powerup_gates { "on (power-ups need their key level)" } else { "off" }
+        );
         if options.uncapped_pad_jumps {
             eprintln!("  Pad jumps: uncapped");
         }
@@ -930,7 +943,11 @@ fn print_summary(options: &Options, seed: u64, output_path: &std::path::Path) {
     eprintln!("  8s are Wild: {}", tri_str(options.eights_are_wild));
     eprintln!("  Antechamber shuffle: {}", tri_str(options.antechamber_shuffle));
     eprintln!("  Suit blocks: {:?}", options.suit_blocks);
-    eprintln!("  Special suits: {:?}", options.special_suits);
+    // Power-up Gates turns them off in the pipeline; say so, not what was asked.
+    let gated = options.world_maze && options.powerup_gates;
+    let special_off = gated && options.special_suits != SpecialSuits::Off;
+    let special = if special_off { " (off: Power-up Gates)" } else { "" };
+    eprintln!("  Special suits: {:?}{special}", options.special_suits);
     eprintln!(
         "  Piranha shuffle: {}",
         match options.piranha_shuffle {

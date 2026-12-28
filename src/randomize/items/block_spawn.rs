@@ -1,8 +1,8 @@
 //! What a hit block hands out: Suit Blocks and Poison Mushroom, through one
 //! shared hook on the block-spawn sites.
 //!
-//! Both features answer the same question — *which* thing does this particular
-//! block give — and they answer it the same way: a hash of where the block is,
+//! Both features answer the same question â *which* thing does this particular
+//! block give â and they answer it the same way: a hash of where the block is,
 //! salted per seed. So they share one routine, generated from the flags that
 //! are on, instead of each hooking the spawn sites itself.
 //!
@@ -14,7 +14,7 @@
 //!
 //! | | On | Wild |
 //! |---|---|---|
-//! | the suit block gives | star, Tanooki, Frog, Hammer (`AND #3`) | Fire ×2, Leaf ×2, Tanooki, Frog, Hammer, and one suit again — picked per seed (`AND #7`) |
+//! | the suit block gives | star, Tanooki, Frog, Hammer (`AND #3`) | Fire Ã2, Leaf Ã2, Tanooki, Frog, Hammer, and one suit again â picked per seed (`AND #7`) |
 //! | small Mario gets | the suit block's pick | a plain mushroom (unless Modern Power-ups) |
 //! | ? blocks | flower, leaf or suit block (`$65`) | suit block or star, 5 to 1 |
 //! | bricks, notes, wood | their *star* tile is the suit block | their *flower* tile is the suit block; star tiles stay stars |
@@ -39,17 +39,17 @@
 //!   flower in Wild (every block is a suit block, so the flower is not
 //!   missed, and the star stays a real star).
 //!
-//! **Block → spawn.** A hit tile's item code comes from `LATP_PowerUps`
+//! **Block â spawn.** A hit tile's item code comes from `LATP_PowerUps`
 //! (PRG008), and a jump table turns the code into the index the bouncing block
 //! carries into `Bouncer_PUp` (PRG001). The suit tiles' code becomes `B`, whose
 //! vanilla handler only served the unused desert pipeworks tile; its bytes are
 //! rewritten as [`SUIT_HANDLER`], which returns index 8. That is one past the
-//! end of `Bouncer_PUp`, so it reads the first byte of the table after it — a
+//! end of `Bouncer_PUp`, so it reads the first byte of the table after it â a
 //! `$03` no vanilla block can produce. Seeing `$03` at the spawn site is the
 //! whole signal; nothing global (like the star's colour-flash byte) is involved,
 //! so two blocks hit back to back cannot confuse each other.
 //!
-//! **Spawn → suit.** The hook hashes the block and swaps the `$03` for the
+//! **Spawn â suit.** The hook hashes the block and swaps the `$03` for the
 //! pool's pick: the Starman, or one of the mystery objects on unused group-0
 //! IDs ([`SUIT_IDS`], and in Wild [`WILD_IDS`]). They are Starmen in
 //! everything but the picture and one stub: they start and move with the
@@ -57,7 +57,7 @@
 //! on touch jump into the star's existing suit-granting code with their
 //! `Player_Suit` value. That code queues any suit, so Fire and Leaf go through
 //! it too (with the suit "poof", not the flower's flicker). The suit art itself
-//! lives only in sprite page `$4C`, which ordinary levels never load — hence a
+//! lives only in sprite page `$4C`, which ordinary levels never load â hence a
 //! colour-cycling mushroom rather than the real picture. They look alike on
 //! purpose: what it is shows only when it is taken.
 //!
@@ -65,7 +65,7 @@
 //! spawns a plain mushroom, as vanilla's flower and leaf blocks do. The suit
 //! handler has set `PUp_StarManFlash` to `$80` for the colour cycle, and the
 //! mushroom reads that byte as "came from a Big ? box" (it would pop out
-//! sideways, unmasked), so the check clears it first — `ASL` turns `$80` into
+//! sideways, unmasked), so the check clears it first â `ASL` turns `$80` into
 //! `$00` in three bytes. With Modern Power-ups on, small Mario gets the pick
 //! itself, the way that option gives him flowers.
 //!
@@ -91,9 +91,32 @@
 //!
 //! The map entry is the overworld tile the level was entered from, per player,
 //! so two Deja Vu copies of a level hand out different things. Block and map
-//! coordinates are multiples of 16 — their low nibbles are zero — so they are
+//! coordinates are multiples of 16 â their low nibbles are zero â so they are
 //! summed first and shifted down before the screen numbers and salt join.
 //! `salt` is a seed-derived byte baked in as an immediate.
+//!
+//! ## Under power-up gates
+//!
+//! With the maze's power-up gates ([`SpawnFlags::powerup_gates`]), a suit
+//! block picks only from what the player has unlocked: `JSR pick`
+//! ([`suit_pick`], [`FS_SUIT_PICK`]) replaces the `AND #3` / `AND #7` table
+//! read. Each pool slot carries the [`POWERUPS_FOUND`] bit of its key (the
+//! bits table after the pool); the pick counts down `hash & 15` over the
+//! unlocked slots only. So a duplicate slot keeps its weight â two Fire slots
+//! still come up twice as often as one Tanooki â and with every slot unlocked
+//! the pick is exactly the ungated one. With nothing unlocked it lands on the
+//! entry past the pool, a 1-up.
+//!
+//! Wild's small Mario keeps the rule ordinary flower and leaf blocks have under
+//! the gates: no mushroom without the Mushroom key. His branch calls
+//! [`SMALL_PICK`] ([`FS_SMALL_PICK`]) for its `ASL` / `LDA #$0D`, which hands out
+//! a 1-up until the key is found. (A block gives a small player a *coin* there,
+//! but that is decided in PRG008 before anything spawns; the 1-up is the same
+//! answer the pick gives when nothing is unlocked.)
+//!
+//! Power-up gates and the Shell Suit never meet: the pipeline turns Special
+//! Suits off under the gates, and the pick lives on the Shell's suit-grant
+//! bytes.
 //!
 //! ## Scope
 //!
@@ -111,7 +134,11 @@ use super::poison_mushroom::{
 };
 use super::shell_suit;
 use crate::SuitBlocks;
-use crate::randomize::rom_data::{BLOCK_SPAWN_CPU, FS_BLOCK_SPAWN, FS_SUIT_HANDLER};
+use crate::randomize::maze::powerup_gate::{POWERUPS_FOUND, PowerUp};
+use crate::randomize::rom_data::{
+    BLOCK_SPAWN_CPU, FS_BLOCK_SPAWN, FS_SMALL_PICK, FS_SUIT_HANDLER, FS_SUIT_PICK,
+    prg_bank_file_to_cpu,
+};
 use crate::rom::Rom;
 
 /// Salt for the one byte this module draws from the seed.
@@ -177,7 +204,7 @@ const STAR_HIT_CPU: u16 = 0xA7FE;
 /// Inside the star's suit half, `PRG001_A818` + 4: past its `TAY` / `LDA
 /// PUp_StarOrSuitFrames,Y`, at `CMP <Player_Suit` with the suit value in `A`.
 /// From here on it is the "already wearing it?" test, the queue, the poof and
-/// the collect — for any `Player_Suit` value, not just the table's three.
+/// the collect â for any `Player_Suit` value, not just the table's three.
 const STAR_SUIT_GRANT_CPU: u16 = 0xA81C;
 /// The two bytes there, `CMP <Player_Suit`.
 const STAR_SUIT_GRANT: [u8; 2] = [0xC5, PLAYER_SUIT];
@@ -189,13 +216,52 @@ const MUSHROOM_ID: u8 = 0x0D;
 const SUIT_POOL: [u8; 4] = [STARMAN_ID, SUIT_IDS[0].id, SUIT_IDS[1].id, SUIT_IDS[2].id];
 
 /// Wild's suit block, by hash (`AND #7`): Fire and Leaf twice, each suit once,
-/// and the last slot a suit again — which one is the seed's pick — or, with
+/// and the last slot a suit again â which one is the seed's pick â or, with
 /// Special Suits on, the Shell Suit ([`SpawnFlags::bonus`]).
 fn wild_pool(bonus: u8) -> [u8; 8] {
     let [fire, leaf] = WILD_IDS.map(|m| m.id);
     let [tanooki, frog, hammer] = SUIT_IDS.map(|m| m.id);
     [fire, fire, leaf, leaf, tanooki, frog, hammer, bonus]
 }
+
+/// The key each [`SUIT_IDS`] entry needs under power-up gates.
+const SUIT_KEYS: [PowerUp; 3] = [PowerUp::Tanooki, PowerUp::Frog, PowerUp::Hammer];
+/// The key each [`WILD_IDS`] entry needs.
+const WILD_KEYS: [PowerUp; 2] = [PowerUp::Flower, PowerUp::Leaf];
+
+/// The key a suit-block object needs: its unlock bit in [`POWERUPS_FOUND`].
+fn key_bit(id: u8) -> u8 {
+    let mut keyed = SUIT_IDS.iter().zip(SUIT_KEYS).chain(WILD_IDS.iter().zip(WILD_KEYS));
+    let key = match keyed.find(|(m, _)| m.id == id) {
+        Some((_, key)) => key,
+        None if id == STARMAN_ID => PowerUp::Star,
+        None => panic!("block_spawn: no key for object {id:#04X}"),
+    };
+    key.bit()
+}
+
+/// Where [`suit_pick`] runs: PRG001, the spawn routine's own bank.
+const SUIT_PICK_CPU: u16 = prg_bank_file_to_cpu(1, FS_SUIT_PICK);
+const SUIT_PICK_LEN: usize = 38;
+
+/// Where [`SMALL_PICK`] runs, in the same bank.
+const SMALL_PICK_CPU: u16 = prg_bank_file_to_cpu(1, FS_SMALL_PICK);
+
+/// Wild's small Mario under power-up gates: the mushroom once the Mushroom key
+/// is found, a 1-up until then, with the flash cleared either way. `A` out.
+#[rustfmt::skip]
+const SMALL_PICK: [u8; 16] = [
+    0x0E, STAR_FLASH[0], STAR_FLASH[1], // ASL PUp_StarManFlash  ($80 -> 0)
+    0xAD, POWERUPS_FOUND as u8, (POWERUPS_FOUND >> 8) as u8, // LDA POWERUPS_FOUND
+    0x29, MUSHROOM_KEY,                 // AND #$10
+    0xF0, 0x03,                         // BEQ one
+    0xA9, MUSHROOM_ID,                  // LDA #$0D  (the mushroom)
+    0x60,                               // RTS
+    0xA9, ONE_UP_ID,                    // one: LDA #$0B  (a 1-up)
+    0x60,                               // RTS
+];
+/// The Mushroom's unlock bit.
+const MUSHROOM_KEY: u8 = PowerUp::Mushroom.bit();
 
 /// PRG008 `LATP_PowerUps` entries that become item code `B` in On, each with
 /// its vanilla code: `$65` (coin, 4), and the brick, note and wood stars (3).
@@ -241,11 +307,25 @@ pub(crate) struct SpawnFlags {
     /// The Shell Suit takes Wild's eighth slot. Only Wild asks; the caller
     /// installs [`super::shell_suit`] alongside.
     pub(crate) shell: bool,
+    /// The maze's power-up gates: a suit block picks only from the unlocked
+    /// slots. Only meaningful with suit blocks, and never with `shell` â the
+    /// pick sits on the Shell's suit-grant bytes.
+    pub(crate) powerup_gates: bool,
 }
 
 impl SpawnFlags {
     fn any(&self) -> bool {
         self.poison_mushrooms || self.suits.any()
+    }
+
+    /// Whether the suit block's pick is gated.
+    fn gated(&self) -> bool {
+        self.suits.any() && self.powerup_gates
+    }
+
+    /// What a suit block can spawn, by hash: [`SUIT_POOL`] or [`wild_pool`].
+    fn pool(&self, seeded: Seeded) -> Vec<u8> {
+        if self.wild() { wild_pool(self.bonus(seeded)).to_vec() } else { SUIT_POOL.to_vec() }
     }
 
     fn wild(&self) -> bool {
@@ -326,6 +406,91 @@ pub(crate) fn apply(rom: &mut Rom, flags: SpawnFlags, seeded: Seeded) {
     if flags.suits.any() {
         install_suits(rom, flags, &routine);
     }
+    if flags.gated() {
+        rom.write_range(FS_SUIT_PICK, &suit_pick(flags, &routine));
+        if flags.small_mushroom() {
+            rom.write_range(FS_SMALL_PICK, &SMALL_PICK);
+        }
+    }
+}
+
+/// Re-install the spawn routine with suit blocks gated, over a ROM the
+/// pipeline built with Suit Blocks on and power-up gates off. `testrom`'s way
+/// in, for gates over a base that never had them. The routine already there
+/// must be exactly the ungated one for `flags` and `seeded`, which is what
+/// proves both right.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn install_gate(rom: &mut Rom, flags: SpawnFlags, seeded: Seeded) {
+    assert!(flags.suits.any() && !flags.powerup_gates, "block_spawn: not an ungated suit base");
+    assert!(!flags.shell(), "block_spawn: the gated pick needs the Shell Suit's bytes");
+    let was = assemble(flags, seeded).code;
+    assert_eq!(
+        rom.read_range(FS_BLOCK_SPAWN, was.len()),
+        &was[..],
+        "the spawn routine is not the one Suit Blocks wrote for this seed"
+    );
+    let gated = SpawnFlags { powerup_gates: true, ..flags };
+    let routine = assemble(gated, seeded);
+    rom.write_range(FS_BLOCK_SPAWN, &routine.code);
+    // The Hit stubs moved with the code.
+    for (i, m) in gated.mysteries().into_iter().enumerate() {
+        let hit = routine.hit_cpu + 3 * i as u16;
+        rom.write_range(HIT_TABLE + usize::from(m.id) * 2, &hit.to_le_bytes());
+    }
+    rom.write_range(FS_SUIT_PICK, &suit_pick(gated, &routine));
+    if gated.small_mushroom() {
+        rom.write_range(FS_SMALL_PICK, &SMALL_PICK);
+    }
+}
+
+/// The gated suit pick: `A` = the hash in, `A` = the object to spawn out.
+/// `X` is untouched; `Y` is clobbered (the spawn routine reloads it).
+/// `Temp_Var1` is scratch: both spawn sites rewrite it before reading it again.
+/// `n` is the pool's size, 4 (On) or 8 (Wild); `pool[n]` is the 1-up.
+///
+/// ```text
+/// pick:  AND #$0F / STA <T1      ; countdown: which unlocked slot
+///        LDY #n                  ; the 1-up, if nothing is unlocked
+///        LDA POWERUPS_FOUND / AND #pool bits / BEQ found
+///        LDY #0
+/// walk:  LDA bits,Y / AND POWERUPS_FOUND / BEQ next
+///        DEC <T1 / BMI found     ; the (hash mod unlocked)-th unlocked one
+/// next:  INY / TYA / AND #n-1 / TAY / BPL walk
+/// found: LDA pool,Y / RTS
+/// ```
+///
+/// With all `n` slots unlocked, `hash & 15` counted down over them is
+/// `hash & (n - 1)`: the ungated pick, exactly.
+fn suit_pick(flags: SpawnFlags, routine: &Routine) -> [u8; SUIT_PICK_LEN] {
+    let lo = |a: u16| a.to_le_bytes()[0];
+    let hi = |a: u16| a.to_le_bytes()[1];
+    let found = POWERUPS_FOUND;
+    let n = if flags.wild() { 8 } else { 4 };
+    let mask = routine.bits.iter().fold(0, |m, b| m | b);
+    let (pool, bits) = (routine.pool_cpu, routine.bits_cpu);
+    #[rustfmt::skip]
+    let code = [
+        0x29, 0x0F,                     //  0: AND #$0F
+        0x85, 0x00,                     //  2: STA <T1
+        0xA0, n,                        //  4: LDY #n
+        0xAD, lo(found), hi(found),     //  6: LDA POWERUPS_FOUND
+        0x29, mask,                     //  9: AND #pool bits
+        0xF0, 0x15,                     // 11: BEQ found (-> 34)
+        0xA0, 0x00,                     // 13: LDY #0
+        0xB9, lo(bits), hi(bits),       // 15: walk: LDA bits,Y
+        0x2D, lo(found), hi(found),     // 18: AND POWERUPS_FOUND
+        0xF0, 0x04,                     // 21: BEQ next (-> 27)
+        0xC6, 0x00,                     // 23: DEC <T1
+        0x30, 0x07,                     // 25: BMI found (-> 34)
+        0xC8,                           // 27: next: INY
+        0x98,                           // 28: TYA
+        0x29, n - 1,                    // 29: AND #n-1
+        0xA8,                           // 31: TAY
+        0x10, 0xED,                     // 32: BPL walk (-> 15)
+        0xB9, lo(pool), hi(pool),       // 34: found: LDA pool,Y
+        0x60,                           // 37: RTS
+    ];
+    code
 }
 
 /// The mystery objects' table slots, and the suit tiles' item code.
@@ -380,12 +545,13 @@ enum Label {
     Done,
     Hit,
     Pool,
+    Bits,
 }
 
 /// A two-pass assembler just big enough for [`assemble`]: bytes, labels,
 /// relative branches and one absolute operand. The routine has three shapes
 /// depending on the flags, and hand-counting branch offsets for each is exactly
-/// the error `asm::check` exists to catch — better not to make it.
+/// the error `asm::check` exists to catch â better not to make it.
 #[derive(Default)]
 struct Asm {
     code: Vec<u8>,
@@ -445,15 +611,22 @@ struct Routine {
     /// The first mystery object's Hit entry; each next one is 3 bytes on, in
     /// [`SpawnFlags::mysteries`] order.
     hit_cpu: u16,
+    /// The pool, and under power-up gates its key bits, one per slot: where
+    /// [`suit_pick`] reads them. Zero and empty for the shapes without them.
+    pool_cpu: u16,
+    bits_cpu: u16,
+    bits: Vec<u8>,
 }
 
 /// Build the spawn routine for `flags`. See the module doc for what it does;
 /// the comments below are the instruction listing.
 fn assemble(flags: SpawnFlags, seeded: Seeded) -> Routine {
     assert!(flags.any(), "block_spawn: nothing to watch");
+    assert!(!(flags.gated() && flags.shell()), "block_spawn: gated pick and Shell share bytes");
     let suits = flags.suits.any();
     let both = flags.poison_mushrooms && suits;
 
+    let mut bits = Vec::new();
     let mut a = Asm::default();
     a.op(&SPAWN_STORE); //                     STA Level_ObjectID,Y  (the store we displaced)
 
@@ -470,9 +643,15 @@ fn assemble(flags: SpawnFlags, seeded: Seeded) -> Routine {
         // A suit block, and small Mario: a plain mushroom, flash cleared.
         a.op(&[0xA5, PLAYER_SUIT]); //         LDA <Player_Suit
         a.branch(0xD0, Label::Hash); //        BNE hash   (big: the pool)
-        a.op(&[0x0E, STAR_FLASH[0], STAR_FLASH[1]]); // ASL PUp_StarManFlash ($80 -> 0)
-        a.op(&[0xA9, MUSHROOM_ID]); //         LDA #$0D
-        a.branch(0xD0, Label::Store); //       BNE store  (always: $0D)
+        if flags.gated() {
+            // The same two, plus the Mushroom key: a 1-up until it is found.
+            let [lo, hi] = SMALL_PICK_CPU.to_le_bytes();
+            a.op(&[0x20, lo, hi]); //          JSR small  ($0D or $0B)
+        } else {
+            a.op(&[0x0E, STAR_FLASH[0], STAR_FLASH[1]]); // ASL PUp_StarManFlash ($80 -> 0)
+            a.op(&[0xA9, MUSHROOM_ID]); //     LDA #$0D
+        }
+        a.branch(0xD0, Label::Store); //       BNE store  (always: $0D or $0B)
     }
 
     a.label(Label::Hash);
@@ -494,10 +673,15 @@ fn assemble(flags: SpawnFlags, seeded: Seeded) -> Routine {
         a.branch(0xF0, Label::Poison); //      BEQ poison
     }
     if suits {
-        let mask = if flags.wild() { 0x07 } else { 0x03 };
-        a.op(&[0x29, mask]); //                AND #3 (On) / #7 (Wild)
-        a.op(&[0xA8]); //                      TAY
-        a.absolute_y(0xB9, Label::Pool); //    LDA pool,Y
+        if flags.gated() {
+            let [lo, hi] = SUIT_PICK_CPU.to_le_bytes();
+            a.op(&[0x20, lo, hi]); //          JSR pick   (from the unlocked slots)
+        } else {
+            let mask = if flags.wild() { 0x07 } else { 0x03 };
+            a.op(&[0x29, mask]); //            AND #3 (On) / #7 (Wild)
+            a.op(&[0xA8]); //                  TAY
+            a.absolute_y(0xB9, Label::Pool); // LDA pool,Y
+        }
         a.label(Label::Store);
         a.op(&[0x8D, SLOT5_OBJECT_ID[0], SLOT5_OBJECT_ID[1]]); // STA Level_ObjectID+5
         if flags.poison_mushrooms {
@@ -531,14 +715,18 @@ fn assemble(flags: SpawnFlags, seeded: Seeded) -> Routine {
         a.op(&[0x4C, lo, hi]); //              JMP PRG001_A818+4 (the star's suit grant), or the Shell's
 
         a.label(Label::Pool);
-        if flags.wild() {
-            a.op(&wild_pool(flags.bonus(seeded)));
-        } else {
-            a.op(&SUIT_POOL);
+        a.op(&flags.pool(seeded));
+        if flags.gated() {
+            a.op(&[ONE_UP_ID]); //             pool[n]: nothing unlocked
+            a.label(Label::Bits);
+            bits = flags.pool(seeded).into_iter().map(key_bit).collect();
+            a.op(&bits);
         }
     }
-    let hit_cpu = if suits { a.cpu(BLOCK_SPAWN_CPU, Label::Hit) } else { 0 };
-    Routine { code: a.finish(BLOCK_SPAWN_CPU), hit_cpu }
+    let at = |l| if suits { a.cpu(BLOCK_SPAWN_CPU, l) } else { 0 };
+    let (hit_cpu, pool_cpu) = (at(Label::Hit), at(Label::Pool));
+    let bits_cpu = if flags.gated() { a.cpu(BLOCK_SPAWN_CPU, Label::Bits) } else { 0 };
+    Routine { code: a.finish(BLOCK_SPAWN_CPU), hit_cpu, pool_cpu, bits_cpu, bits }
 }
 
 #[cfg(test)]
@@ -555,7 +743,13 @@ mod tests {
             for suits in [SuitBlocks::Off, SuitBlocks::On, SuitBlocks::Wild] {
                 for modern_powerups in [false, true] {
                     for shell in [false, true] {
-                        let f = SpawnFlags { poison_mushrooms, suits, modern_powerups, shell };
+                        let f = SpawnFlags {
+                            poison_mushrooms,
+                            suits,
+                            modern_powerups,
+                            shell,
+                            powerup_gates: false,
+                        };
                         // `shell` means nothing outside Wild: one shape each.
                         if f.any() && (!shell || f.wild()) {
                             out.push(f);
@@ -585,11 +779,28 @@ mod tests {
     /// Run the routine on an emulated CPU for one spawn: the ID it was asked
     /// about, the block's position, the player's map entry and `Player_Suit`.
     fn run(code: &[u8], id: u8, block: [u8; 4], entry: (u8, u8), suit: u8) -> Spawned {
+        run_with(code, None, id, block, entry, suit)
+    }
+
+    /// [`run`], with the gated pick installed and `POWERUPS_FOUND` set.
+    fn run_with(
+        code: &[u8],
+        pick: Option<(&[u8], u8)>,
+        id: u8,
+        block: [u8; 4],
+        entry: (u8, u8),
+        suit: u8,
+    ) -> Spawned {
         use mos6502::memory::Bus;
 
         let mut cpu = cpu();
         let origin = BLOCK_SPAWN_CPU;
         cpu.memory.set_bytes(origin, code);
+        if let Some((pick, found)) = pick {
+            cpu.memory.set_bytes(SUIT_PICK_CPU, pick);
+            cpu.memory.set_bytes(SMALL_PICK_CPU, &SMALL_PICK);
+            cpu.memory.set_byte(POWERUPS_FOUND, found);
+        }
         // JSR origin at $8000; we stop at the return.
         cpu.memory.set_bytes(0x8000, &[0x20, origin as u8, (origin >> 8) as u8]);
         let x = 2u8; // the bouncing block's slot
@@ -627,15 +838,26 @@ mod tests {
     const BIG: u8 = 1;
 
     /// Where the routine's pool table starts: it is the tail of the code.
+    /// Under power-up gates the 1-up and the bits table follow it.
     pub(super) fn pool_at(flags: SpawnFlags, code: &[u8]) -> usize {
-        code.len()
-            - if flags.wild() {
-                8
-            } else if flags.suits.any() {
-                SUIT_POOL.len()
-            } else {
-                0
-            }
+        let pool = if flags.wild() {
+            8
+        } else if flags.suits.any() {
+            SUIT_POOL.len()
+        } else {
+            0
+        };
+        code.len() - if flags.gated() { 2 * pool + 1 } else { pool }
+    }
+
+    /// Every gated shape: On and Wild, with and without poison and Modern
+    /// Power-ups. Never the Shell: the pipeline turns it off under the gates.
+    pub(super) fn gated_shapes() -> Vec<SpawnFlags> {
+        every_shape()
+            .into_iter()
+            .filter(|f| f.suits.any() && !f.shell)
+            .map(|f| SpawnFlags { powerup_gates: true, ..f })
+            .collect()
     }
 
     fn reservation(offset: usize) -> usize {
@@ -644,10 +866,127 @@ mod tests {
 
     #[test]
     fn every_shape_fits_its_reservation() {
-        let biggest = every_shape().iter().map(|&f| assemble(f, SEEDED).code.len()).max().unwrap();
+        let biggest = every_shape()
+            .into_iter()
+            .chain(gated_shapes())
+            .map(|f| assemble(f, SEEDED).code.len())
+            .max()
+            .unwrap();
         let reserved = reservation(FS_BLOCK_SPAWN);
         assert!(biggest <= reserved, "{biggest} bytes > {reserved} reserved");
         assert!(SUIT_HANDLER.len() <= reservation(FS_SUIT_HANDLER));
+        assert!(SUIT_PICK_LEN <= reservation(FS_SUIT_PICK));
+    }
+
+    /// Run [`suit_pick`] alone: `A` = `hash` in, the object out.
+    fn run_pick(routine: &Routine, pick: &[u8], found: u8, hash: u8) -> u8 {
+        use mos6502::memory::Bus;
+
+        let mut cpu = cpu();
+        cpu.memory.set_bytes(BLOCK_SPAWN_CPU, &routine.code);
+        cpu.memory.set_bytes(SUIT_PICK_CPU, pick);
+        cpu.memory.set_byte(POWERUPS_FOUND, found);
+        cpu.memory.set_bytes(0x8000, &[0x20, SUIT_PICK_CPU as u8, (SUIT_PICK_CPU >> 8) as u8]);
+        cpu.registers.program_counter = 0x8000;
+        cpu.registers.stack_pointer = mos6502::registers::StackPointer(0xFF);
+        cpu.registers.accumulator = hash;
+        for _ in 0..2000 {
+            cpu.single_step();
+            if cpu.registers.program_counter == 0x8003 {
+                return cpu.registers.accumulator;
+            }
+        }
+        panic!("suit_pick never returned: found {found:#04X} hash {hash:#04X}");
+    }
+
+    /// **The gated pick, against its model, for every unlock byte and every
+    /// hash.** The model: number the unlocked slots in pool order; the pick
+    /// is slot `(hash & 15) mod unlocked`, or the 1-up when none is. That is
+    /// "only what is unlocked, duplicates keeping their weight": in Wild with
+    /// Fire and Tanooki unlocked, Fire takes 11 of the 16 hashes and Tanooki 5.
+    #[test]
+    fn the_gated_pick_matches_its_model() {
+        for flags in gated_shapes() {
+            let routine = assemble(flags, SEEDED);
+            let pick = suit_pick(flags, &routine);
+            let pool = flags.pool(SEEDED);
+            for found in 0..=255u8 {
+                let unlocked: Vec<u8> =
+                    pool.iter().copied().filter(|&id| key_bit(id) & found != 0).collect();
+                for hash in 0..=255u8 {
+                    let want = if unlocked.is_empty() {
+                        ONE_UP_ID
+                    } else {
+                        unlocked[usize::from(hash & 15) % unlocked.len()]
+                    };
+                    let got = run_pick(&routine, &pick, found, hash);
+                    assert_eq!(got, want, "{flags:?} found {found:#04X} hash {hash:#04X}");
+                }
+            }
+        }
+    }
+
+    /// With every slot unlocked, gating changes nothing: the same block gives
+    /// the same thing as the ungated routine.
+    #[test]
+    fn all_unlocked_is_the_ungated_pick() {
+        for flags in gated_shapes() {
+            let routine = assemble(flags, SEEDED);
+            let pick = suit_pick(flags, &routine);
+            let plain = assemble(SpawnFlags { powerup_gates: false, ..flags }, SEEDED).code;
+            for col in 0..16u8 {
+                for row in 0..4u8 {
+                    let block = [col * 16, 3, row * 16 + 0x40, 0];
+                    let gated = run_with(
+                        &routine.code,
+                        Some((&pick, 0xFF)),
+                        SUIT_BLOCK_ID,
+                        block,
+                        (0x20, 0x30),
+                        BIG,
+                    );
+                    let ungated = run(&plain, SUIT_BLOCK_ID, block, (0x20, 0x30), BIG);
+                    assert_eq!(gated.object, ungated.object, "{flags:?} block {block:?}");
+                    assert_eq!((gated.y, gated.x), (POWERUP_SLOT, 2), "{flags:?}");
+                }
+            }
+        }
+    }
+
+    /// The other IDs still pass through the gated routine untouched, the 1-up
+    /// still splits into poison, and Wild's small Mario gets his mushroom only
+    /// with the Mushroom key — a 1-up before — without going through the pick.
+    #[test]
+    fn gating_leaves_the_rest_alone() {
+        for flags in gated_shapes() {
+            let routine = assemble(flags, SEEDED);
+            let pick = suit_pick(flags, &routine);
+            for id in [0x00, ONE_UP_ID, STARMAN_ID, 0x19, 0x20] {
+                for col in 0..16u8 {
+                    let block = [col * 16, 2, 0x50, 0];
+                    let s = run_with(&routine.code, Some((&pick, 0)), id, block, (0x20, 0x30), BIG);
+                    let poisoned =
+                        flags.poison_mushrooms && id == ONE_UP_ID && s.object == POISON_ID;
+                    assert!(s.object == id || poisoned, "{flags:?} id {id:02X}: {:02X}", s.object);
+                }
+            }
+            if flags.small_mushroom() {
+                // Every other key held, so only the Mushroom's bit decides.
+                for (found, want) in [(!MUSHROOM_KEY, ONE_UP_ID), (0xFF, MUSHROOM_ID)] {
+                    let s = run_with(
+                        &routine.code,
+                        Some((&pick, found)),
+                        SUIT_BLOCK_ID,
+                        [0x40, 1, 0x60, 0],
+                        (0x20, 0x30),
+                        0,
+                    );
+                    assert_eq!(s.object, want, "{flags:?} found {found:#04X}");
+                    assert_eq!(s.flash, 0x00, "{flags:?} found {found:#04X}: left flashing");
+                    assert_eq!((s.y, s.x), (POWERUP_SLOT, 2), "{flags:?}");
+                }
+            }
+        }
     }
 
     /// What a suit block may spawn in `flags`' mode.
@@ -746,7 +1085,7 @@ mod tests {
     }
 
     /// Wild's pool: Fire and Leaf twice, each suit once, and the seed's extra
-    /// suit last — and over seeds, each of the three is that extra.
+    /// suit last â and over seeds, each of the three is that extra.
     #[test]
     fn wild_pool_doubles_fire_and_leaf_and_one_suit_per_seed() {
         let flags = SpawnFlags {
@@ -754,6 +1093,7 @@ mod tests {
             suits: SuitBlocks::Wild,
             modern_powerups: false,
             shell: false,
+            powerup_gates: false,
         };
         let mut extras = std::collections::BTreeSet::new();
         for seed in 0..64 {
@@ -781,8 +1121,13 @@ mod tests {
     #[test]
     fn the_map_entry_moves_the_pick() {
         for suits in [SuitBlocks::On, SuitBlocks::Wild] {
-            let flags =
-                SpawnFlags { poison_mushrooms: false, suits, modern_powerups: false, shell: false };
+            let flags = SpawnFlags {
+                poison_mushrooms: false,
+                suits,
+                modern_powerups: false,
+                shell: false,
+                powerup_gates: false,
+            };
             let code = assemble(flags, Seeded { salt: 0, bonus_suit: 0x01 }).code;
             let picks: std::collections::BTreeSet<u8> = (0..8u8)
                 .map(|tile| {
@@ -854,6 +1199,7 @@ mod tests {
             suits: SuitBlocks::Off,
             modern_powerups: false,
             shell: false,
+            powerup_gates: false,
         };
         apply(&mut rom, off, SEEDED);
         assert_eq!(rom.read_range(0, 393232), &before[..]);
@@ -872,8 +1218,13 @@ mod tests {
             [(SuitBlocks::On, false), (SuitBlocks::Wild, false), (SuitBlocks::Wild, true)]
         {
             let mut rom = vanilla.clone();
-            let flags =
-                SpawnFlags { poison_mushrooms: false, suits, modern_powerups: false, shell };
+            let flags = SpawnFlags {
+                poison_mushrooms: false,
+                suits,
+                modern_powerups: false,
+                shell,
+                powerup_gates: false,
+            };
             apply(&mut rom, flags, SEEDED);
             let routine = assemble(flags, SEEDED);
             let star_attr = rom.read_byte(ATTR_FLAGS_TABLE + usize::from(STARMAN_ID));
@@ -914,11 +1265,39 @@ mod tests {
             assert_eq!(rom.read_range(grant, 2), STAR_SUIT_GRANT);
         }
     }
+
+    /// Gated, from the pipeline or re-installed by `testrom` over an ungated
+    /// base, the ROM ends up the same: the gated routine, its Hit entries,
+    /// and the pick.
+    #[test]
+    fn a_gate_installs_the_same_either_way() {
+        let Ok(data) = std::fs::read("roms/Super Mario Bros. 3 (USA) (Rev 1).nes") else {
+            return;
+        };
+        let vanilla = Rom::from_bytes(&data).unwrap();
+        for gated in gated_shapes() {
+            let mut direct = vanilla.clone();
+            apply(&mut direct, gated, SEEDED);
+            let routine = assemble(gated, SEEDED);
+            assert_eq!(direct.read_range(FS_SUIT_PICK, SUIT_PICK_LEN), suit_pick(gated, &routine));
+            for (i, m) in gated.mysteries().into_iter().enumerate() {
+                let at = HIT_TABLE + usize::from(m.id) * 2;
+                let word = u16::from_le_bytes([direct.read_byte(at), direct.read_byte(at + 1)]);
+                assert_eq!(word, routine.hit_cpu + 3 * i as u16, "{gated:?} {m:?}");
+            }
+
+            let mut later = vanilla.clone();
+            let plain = SpawnFlags { powerup_gates: false, ..gated };
+            apply(&mut later, plain, SEEDED);
+            install_gate(&mut later, plain, SEEDED);
+            assert!(direct.read_range(0, 393232) == later.read_range(0, 393232), "{gated:?}");
+        }
+    }
 }
 
 #[cfg(test)]
 mod asm_checks {
-    use super::tests::{every_shape, pool_at};
+    use super::tests::{every_shape, gated_shapes, pool_at};
     use super::*;
     use crate::randomize::rom_data::asm;
 
@@ -926,7 +1305,7 @@ mod asm_checks {
 
     #[test]
     fn every_spawn_routine_is_well_formed() {
-        for flags in every_shape() {
+        for flags in every_shape().into_iter().chain(gated_shapes()) {
             let routine = assemble(flags, Seeded { salt: 0xA5, bonus_suit: 0x1A });
             asm::check(&routine.code)
                 .allocation(FS_BLOCK_SPAWN)
@@ -937,6 +1316,23 @@ mod asm_checks {
                 .zero_page(0x02, &[0x76, 0x88, 0x91, 0xA3, PLAYER_SUIT])
                 .assert_ok();
         }
+    }
+
+    #[test]
+    fn the_suit_pick_is_well_formed() {
+        for flags in gated_shapes() {
+            let routine = assemble(flags, Seeded { salt: 0xA5, bonus_suit: 0x1A });
+            asm::check(&suit_pick(flags, &routine))
+                .allocation(FS_SUIT_PICK)
+                .origin(SUIT_PICK_CPU)
+                .zero_page(0x02, &[])
+                .assert_ok();
+        }
+    }
+
+    #[test]
+    fn the_small_pick_is_well_formed() {
+        asm::check(&SMALL_PICK).allocation(FS_SMALL_PICK).origin(SMALL_PICK_CPU).assert_ok();
     }
 
     #[test]
