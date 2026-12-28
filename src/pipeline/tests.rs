@@ -95,6 +95,48 @@ fn w7f1_block_is_always_a_flight_suit() {
     }
 }
 
+/// Power-up Gates makes 3-9 a Frog gate: its Big [?] room always holds the
+/// Frog box, the current sits at its exit pipe, and no host draws BigQ5 s3,
+/// whose block needs a big player.
+#[test]
+fn w3_9_is_a_frog_gate_under_powerup_gates() {
+    use randomize::levels::big_q_rooms::{BIGQBLOCK_FROG, block_offset};
+    use randomize::qol::big_q::{BQ_ROOM, OFF_ARR_X, OFF_ROOM};
+    let Some(base) = make_test_rom() else { return };
+
+    for shuffle_rooms in [false, true] {
+        let opts = Options { shuffle_big_q_rooms: shuffle_rooms, ..all_on_options() };
+        for seed in 1..=8u64 {
+            let mut rom = base.clone();
+            randomize(&mut rom, seed, &opts);
+            let lookup = randomize::rom_data::FS_BIG_Q_LOOKUP;
+            let room = |row: usize| {
+                let area = rom.read_byte(lookup + OFF_ROOM + row);
+                (area, rom.read_byte(lookup + OFF_ARR_X + row) & 0x0F)
+            };
+
+            // Row 1 of the lookup table is 3-9.
+            let (area, screen) = room(1);
+            let block = block_offset(&rom, area, screen)
+                .unwrap_or_else(|| panic!("seed {seed}: 3-9 drew a room with no Big [?] block"));
+            assert_eq!(rom.read_byte(block), BIGQBLOCK_FROG, "seed {seed}: 3-9's box");
+
+            if shuffle_rooms {
+                for row in 0..BQ_ROOM.len() {
+                    assert_ne!(room(row), (4, 3), "seed {seed}: row {row} drew BigQ5 s3");
+                }
+            }
+
+            let objects =
+                randomize::rom_data::level_index::read_objects(&rom, 0xC38F, 1).expect("3-9");
+            assert!(
+                objects.iter().any(|o| (o.id, o.x, o.y) == (0x66, 0x8C, 0x13)),
+                "seed {seed}: no current at 3-9's exit pipe"
+            );
+        }
+    }
+}
+
 #[test]
 fn mystery_anchor_trampoline_written() {
     let Some(mut rom) = make_test_rom() else {

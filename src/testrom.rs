@@ -462,6 +462,10 @@ pub struct TestRomSpec {
     pub powerup_locations: Option<u64>,
     /// Boom-Boom Room platforms, dealt from this seed.
     pub boom_boom_room: Option<u64>,
+    /// 3-9 as a Frog gate: the downward current at its exit pipe
+    /// (`levels::frog_gate`). For a vanilla base; a randomized base with
+    /// Power-up Gates on already has it.
+    pub frog_gate: bool,
     /// **World-maze POC.** Keep every world's map progress across transitions
     /// — pack the world being left, expand the one being entered — instead of
     /// wiping `Map_Completions`. Beat a level, leave the world by any route the
@@ -1460,6 +1464,12 @@ pub fn build(vanilla: &[u8], spec: &TestRomSpec) -> Result<TestRom, String> {
         report.push(format!("boom-boom rooms: platforms dealt (seed {seed})"));
     }
 
+    if spec.frog_gate {
+        rom.set_tag("frog_gate");
+        crate::randomize::levels::frog_gate::apply(&mut rom);
+        report.push("3-9: downward current at the exit pipe (Frog gate)".to_string());
+    }
+
     // 6b. Bro-encounter clock. Same reasoning as the hammer patch above: it is
     //     applied directly so a vanilla-base ROM can walk into W1's Hammer Bro
     //     and see the 10-second clock without randomizing anything.
@@ -1665,6 +1675,7 @@ mod tests {
             water_stomp: false,
             powerup_locations: None,
             boom_boom_room: None,
+            frog_gate: false,
             world_persist: false,
             telepads: Vec::new(),
             bro_battle_timer: false,

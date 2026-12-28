@@ -41,6 +41,17 @@ use crate::rom::Rom;
 
 /// `OBJ_BIGQBLOCK_TANOOKI` — the flight suit 7-F1 needs whichever room it draws.
 pub(crate) const BIGQBLOCK_TANOOKI: u8 = 0x98;
+/// `OBJ_BIGQBLOCK_FROG` — what 3-9 needs whichever room it draws, under
+/// Power-up Gates (`levels::frog_gate`).
+pub(crate) const BIGQBLOCK_FROG: u8 = 0x99;
+
+/// BigQ5 screen 3, 5-2's room: `(area, screen)`. Its block sits behind bricks
+/// only a big player breaks, fed by the flower-or-leaf brick at `0x1B440`
+/// (`items::powerups::FLOWER_OR_LEAF_OFFSETS`). Under Power-up Gates that
+/// brick pays a coin to a small player without the key, so a gate host that
+/// drew this room would need a key its gate row does not name. The shuffle
+/// leaves it out there instead: 18 rooms still cover the 11 hosts.
+const NEEDS_BIG: (u8, u8) = (4, 3);
 
 /// A room a host can be sent to.
 #[derive(Clone, Copy)]
@@ -166,8 +177,13 @@ pub(crate) fn vanilla_assignments() -> Vec<Assignment> {
 ///
 /// Runs after `qol::fix_big_q_block_rooms` (which writes the routine this fills
 /// in). Returns the assignments so callers can protect 7-F1's block.
-pub(crate) fn shuffle<R: Rng>(rom: &mut Rom, rng: &mut R) -> Vec<Assignment> {
+///
+/// `powerup_gates` leaves [`NEEDS_BIG`] out of the pool.
+pub(crate) fn shuffle<R: Rng>(rom: &mut Rom, rng: &mut R, powerup_gates: bool) -> Vec<Assignment> {
     let mut rooms: Vec<Room> = VANILLA_ROOMS.iter().chain(UNUSED5_ROOMS.iter()).copied().collect();
+    if powerup_gates {
+        rooms.retain(|r| (r.area, r.screen) != NEEDS_BIG);
+    }
     rooms.shuffle(rng);
 
     let mut area_of = big_q::BQ_ROOM;

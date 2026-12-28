@@ -25,8 +25,10 @@ deploys.
   blocks and a 1-up from Wild suit blocks (not with Modern Power-Ups). Beating a
   key level plays the 1-up sound and shows what you unlocked in the middle card
   box. The levels you can't finish without a power-up (6-5, 7-7, 7-F1 and 8-F)
-  never come before their keys. Toad Houses, chests and Hammer Bros still hand
-  out power-ups. Special Suits are off with it. The old Item Gates option is
+  never come before their keys. 3-9 joins them as a Frog level: a current at
+  its exit pipe pushes back everyone but the Frog, and its Big ? box always
+  holds one. Toad Houses, chests and Hammer Bros still hand out power-ups.
+  Special Suits are off with it. The old Item Gates option is
   now called Anchor Gate; flag keys keep their meaning.
 
 ### Fixed
