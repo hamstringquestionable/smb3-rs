@@ -16,6 +16,7 @@ pub(crate) mod piranha_rooms;
 pub mod autoscroll;
 pub(crate) mod beta_tornado;
 pub(crate) mod bowser_castle;
+pub(crate) mod frog_gate;
 pub(crate) mod podoboo_gauntlet;
 
 // --- Shared machinery ---

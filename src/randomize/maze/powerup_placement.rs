@@ -210,14 +210,24 @@ pub(crate) fn place<R: Rng>(
         }
         // One of our gates, shut for want of a key. Anything else (a canoe)
         // is not this pass's to key.
-        let stuck = plan.gates.iter().enumerate().find_map(|(gi, &(ri, _))| {
-            let missing = requests[ri]
-                .needs
-                .iter()
-                .copied()
-                .find(|&p| !spheres.found.contains(&Key::PowerUp(p)))?;
-            Some((gi, missing))
-        });
+        //
+        // **A gate the player stands at first.** A gated cell holds the walk
+        // there, so it is in `reach` exactly when it is the thing in the way.
+        // Keying a gate further on spends a level of the pocket before the
+        // frontier on a key nobody needs yet, and once the pocket runs dry the
+        // gate actually in the way has nowhere for its key and is dropped.
+        // Measured: at five gates half the stall keys went to unreachable
+        // gates, and the Full maze dropped one gate in four seeds.
+        let missing = |ri: usize| {
+            requests[ri].needs.iter().copied().find(|&p| !spheres.found.contains(&Key::PowerUp(p)))
+        };
+        let stuck = plan
+            .gates
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(_, cell))| reach.contains(cell))
+            .chain(plan.gates.iter().enumerate())
+            .find_map(|(gi, &(ri, _))| Some((gi, missing(ri)?)));
         let Some((gi, key)) = stuck else { break };
 
         let in_reach: Vec<MazePos> =
@@ -450,6 +460,9 @@ mod tests {
         let raw = load_rom().unwrap();
         let reqs = requests();
         let (_, mut build, mut state) = one_maze(&raw, 3);
+        // As the pipeline does before placing: the maze's cells become the
+        // build's slots, or a plan can name a cell the build never had.
+        crate::randomize::maze::stamp_into(&mut build, &state);
         let plan = place(&mut state, &reqs, &PowerUp::ALL, &[], &mut ChaCha8Rng::seed_from_u64(3));
         mark(&mut build, &reqs, &plan);
         let at = |(w, pos): MazePos| build.worlds[w].slots.iter().find(|s| s.pos == pos).unwrap();

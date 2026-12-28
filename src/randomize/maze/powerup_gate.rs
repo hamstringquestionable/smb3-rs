@@ -6,7 +6,8 @@
 //! [`on_clear`](crate::randomize::maze::on_clear) row ([`trigger`]). The levels
 //! that need a power-up to finish (6-5's leaf, 7-7's stars, 7-F1 and 8-F's
 //! mushroom) become gates with no map patch at all: their own blocks refuse
-//! until the key is found.
+//! until the key is found. 3-9 is made one: a current at its exit pipe that
+//! only the Frog swims through ([`levels::frog_gate`](crate::randomize::levels::frog_gate)).
 //!
 //! Where the gates and their key levels go is
 //! [`powerup_placement`](crate::randomize::maze::powerup_placement)'s job: it
@@ -232,6 +233,10 @@ pub(crate) const GATES: &[GateDef] = &[
     },
     // A block later in the level only breaks for a big player.
     GateDef { name: "8F1", fortress: true, needs: &[Need::Big(&[0x2B900, 0x2BB18])] },
+    // A current at the exit pipe only the Frog swims through
+    // (`levels::frog_gate`), and the Frog from the level's own Big [?] box.
+    // The box hands it over at any size, so no mushroom.
+    GateDef { name: "3-9", fortress: false, needs: &[Need::Key(PowerUp::Frog)] },
 ];
 
 impl GateDef {

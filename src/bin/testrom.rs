@@ -237,6 +237,12 @@ struct Cli {
     #[arg(long, value_name = "SEED")]
     boom_boom_room: Option<u64>,
 
+    /// Make 3-9 a Frog gate: a downward water current at its exit pipe, as
+    /// Power-up Gates ships it. For a vanilla base (`--place 3-9`); a
+    /// --randomize base with Power-up Gates on already has it.
+    #[arg(long)]
+    frog_gate: bool,
+
     /// Overwrite one enemy slot outright, as "PTR:SLOT:ID" in hex, e.g.
     /// "DA0F:1:66" to put a downward water current in the Coin Ship fight's
     /// second slot. Repeatable. Use to see what an object actually does in a
@@ -645,6 +651,7 @@ fn main() {
         water_stomp: cli.water_stomp,
         powerup_locations: cli.powerup_locations,
         boom_boom_room: cli.boom_boom_room,
+        frog_gate: cli.frog_gate,
         include_beta: cli.beta,
         big_q_unused5: cli.bigq_unused5,
         big_q_palette: Some(cli.bigq_palette),

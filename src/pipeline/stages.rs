@@ -278,6 +278,12 @@ pub(super) fn level_data(rom: &mut Rom, seed: u64, options: &Options, rng: &mut 
     }
     randomize::levels::bowser_castle::randomize(rom, rng);
     randomize::levels::podoboo_gauntlet::randomize(rom, rng);
+    // 3-9 is a Frog gate under Power-up Gates: a current at its exit pipe that
+    // only the Frog swims through. After the enemy pass, which owns the slot
+    // the current replaces. Draws no RNG.
+    if options.world_maze && options.powerup_gates {
+        randomize::levels::frog_gate::apply(rom);
+    }
 }
 
 /// Stage 3: world order, then the level shuffles that must precede the
@@ -982,23 +988,33 @@ pub(super) fn after_the_map(
     // Note this is not whole-ROM identity with a pre-feature build: the lookup
     // routine `qol::fix_big_q_block_rooms` installs is unconditional and carries
     // the slot-seeding halves either way.
+    let powerup_gates = options.world_maze && options.powerup_gates;
     let big_q_rooms = if options.shuffle_big_q_rooms {
         rom.set_tag("big_q_blocks/rooms");
-        randomize::levels::big_q_rooms::shuffle(rom, rng)
+        randomize::levels::big_q_rooms::shuffle(rom, rng, powerup_gates)
     } else {
         randomize::levels::big_q_rooms::vanilla_assignments()
     };
 
     // 7-F1 cannot be beaten without flight, so whatever room it drew has to
-    // hand out a flight suit. Forced last, which is also why it needs no
-    // cooperation from the contents roll above.
-    if let Some(off) = big_q_rooms
-        .iter()
-        .find(|a| a.name == "7-F1")
-        .and_then(|a| randomize::levels::big_q_rooms::block_offset(rom, a.area, a.screen))
-    {
-        rom.set_tag("big_q_blocks/w7f1_flight");
-        rom.write_byte(off, randomize::levels::big_q_rooms::BIGQBLOCK_TANOOKI);
+    // hand out a flight suit; under Power-up Gates 3-9 cannot be beaten without
+    // the Frog (`levels::frog_gate`). Forced last, which is also why neither
+    // needs cooperation from the contents roll. The shuffle deals each host its
+    // own room, so the two never write the same box.
+    use randomize::levels::big_q_rooms::{BIGQBLOCK_FROG, BIGQBLOCK_TANOOKI, block_offset};
+    let mut forced = vec![("7-F1", BIGQBLOCK_TANOOKI, "big_q_blocks/w7f1_flight")];
+    if powerup_gates {
+        forced.push(("3-9", BIGQBLOCK_FROG, "big_q_blocks/w3_9_frog"));
+    }
+    for (host, box_id, tag) in forced {
+        if let Some(off) = big_q_rooms
+            .iter()
+            .find(|a| a.name == host)
+            .and_then(|a| block_offset(rom, a.area, a.screen))
+        {
+            rom.set_tag(tag);
+            rom.write_byte(off, box_id);
+        }
     }
 
     // Redraw + repack the ending credits mini-maps from the freshly-written
