@@ -1537,6 +1537,33 @@ Source: `smb3.asm` from the [Southbird disassembly](https://github.com/captainso
 | 0xB1 | OBJ_FIREJET_RIGHT | Right fire jet |
 | 0xB2 | OBJ_FIREJET_UPSIDEDOWN | Upside-down fire jet |
 
+#### Water currents at pipes (`$65` / `$66`)
+
+**Where to put one.** Vanilla's currents at pipe mouths (3-1, 3-5, 7-2) all
+use the same spot: **x = the pipe's left column** (a pipe is two tiles wide),
+**y = the row of the pipe's opening**. `levels::frog_gate` follows it for
+3-9's exit pipe, whose opening is at columns 140-141, row 19: the current is
+`$66` at x `$8C`, y `$13`.
+
+**What it does** (`ObjNorm_WaterCurrent`, PRG003). Each frame, a player
+horizontally within about 32 px of the object (`x diff + 8 < $20`) and on the
+current's side of it (below for `$66`, above for `$65`) has Player_YVel nudged
+by distance, in 32 px bands:
+
+| Distance | Downward (`CurrentDownward_YAccel`) | Upward (`CurrentUpward_YAccel`) |
+|---|---|---|
+| 0-31 px | +3 | -3 |
+| 32-63 px | +2 | -3 |
+| 64-95 px | +1 | -2 |
+| 96-127 px | 0 | -1 |
+
+The downward push stops adding once YVel reaches `$3B`; the upward one stops
+at `-$3C` or when the player just hit a ceiling. Both set `Player_InAir`, and
+the object blows a bubble every 16 frames. A normal swim stroke only
+subtracts `PLAYER_SWIM_YVEL` (`$20`) from YVel per A press, so the current
+wins, while the Frog's swim writes YVel outright each frame and ignores it —
+which is what makes 3-9 a Frog gate under Power-up Gates.
+
 **Enemies (safe to randomize within class):**
 
 | ID | Name | Class |
