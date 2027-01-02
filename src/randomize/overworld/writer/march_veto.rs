@@ -77,47 +77,10 @@ pub(super) fn veto_addr(row: usize, col: usize) -> u16 {
     (0x6000 + (col / 16) * 0x1B0 + 0xF0 + (row + 2) * 16 + (col % 16)) as u16
 }
 
-/// Write the march-veto hook, trampoline, and per-world coordinate registry.
-///
-/// `w8_positions` are the army sprite placements (world 7 implied);
-/// `plant_positions` carry their own world index. Always applied — the
-/// hand-trap veto replaces the always-on `bros_no_hands` patch even when no
-/// plants are placed.
-pub(super) fn write_march_veto(
-    rom: &mut Rom,
-    w8_positions: &[(usize, (usize, usize))],
-    plant_positions: &[(usize, (usize, usize))],
-) {
-    // Per-world landing addresses, sorted + deduped for stable output.
-    let mut per_world: [Vec<u16>; 8] = Default::default();
-    for &(_, (row, col)) in w8_positions {
-        per_world[7].push(veto_addr(row, col));
-    }
-    for &(wi, (row, col)) in plant_positions {
-        per_world[wi].push(veto_addr(row, col));
-    }
-    for list in &mut per_world {
-        list.sort_unstable();
-        list.dedup();
-    }
-
-    // Registry: per-world byte offset into the list, then (hi, lo) pairs with
-    // a 0x00-hi terminator per world.
-    let mut offsets = [0u8; OFFSETS_LEN];
-    let mut list: Vec<u8> = Vec::new();
-    for (wi, addrs) in per_world.iter().enumerate() {
-        offsets[wi] = list.len() as u8;
-        for &addr in addrs {
-            list.extend_from_slice(&[(addr >> 8) as u8, (addr & 0xFF) as u8]);
-        }
-        list.push(0x00);
-    }
-    assert!(list.len() <= LIST_LEN, "march veto list overflow: {} > {LIST_LEN} bytes", list.len());
-    list.resize(LIST_LEN, 0x00);
-
-    // Assemble the trampoline. All absolute operands are derived from
-    // FS_MARCH_VETO so they can't drift from where the bytes land (issue #14
-    // convention).
+/// The trampoline itself. All absolute operands are derived from
+/// [`FS_MARCH_VETO`] so they can't drift from where the bytes land (issue
+/// #14 convention); the `asm_checks` module decodes these same bytes.
+fn march_veto_routine() -> [u8; ROUTINE_LEN] {
     let base_cpu = rom_data::prg_bank_file_to_cpu(11, FS_MARCH_VETO);
     let loop_cpu = base_cpu + LOOP_OFF as u16;
     let offsets_cpu = base_cpu + ROUTINE_LEN as u16;
@@ -163,14 +126,86 @@ pub(super) fn write_march_veto(
         0x68,                                     // +55: PLA
         0x4C, lo(RETRY_PICK_CPU), hi(RETRY_PICK_CPU), // +56: JMP $B3A3
     ];
+    routine
+}
 
+/// Write the march-veto hook, trampoline, and per-world coordinate registry.
+///
+/// `w8_positions` are the army sprite placements (world 7 implied);
+/// `plant_positions` carry their own world index. Always applied — the
+/// hand-trap veto replaces the always-on `bros_no_hands` patch even when no
+/// plants are placed.
+pub(super) fn write_march_veto(
+    rom: &mut Rom,
+    w8_positions: &[(usize, (usize, usize))],
+    plant_positions: &[(usize, (usize, usize))],
+) {
+    // Per-world landing addresses, sorted + deduped for stable output.
+    let mut per_world: [Vec<u16>; 8] = Default::default();
+    for &(_, (row, col)) in w8_positions {
+        per_world[7].push(veto_addr(row, col));
+    }
+    for &(wi, (row, col)) in plant_positions {
+        per_world[wi].push(veto_addr(row, col));
+    }
+    for list in &mut per_world {
+        list.sort_unstable();
+        list.dedup();
+    }
+
+    // Registry: per-world byte offset into the list, then (hi, lo) pairs with
+    // a 0x00-hi terminator per world.
+    let mut offsets = [0u8; OFFSETS_LEN];
+    let mut list: Vec<u8> = Vec::new();
+    for (wi, addrs) in per_world.iter().enumerate() {
+        offsets[wi] = list.len() as u8;
+        for &addr in addrs {
+            list.extend_from_slice(&[(addr >> 8) as u8, (addr & 0xFF) as u8]);
+        }
+        list.push(0x00);
+    }
+    assert!(list.len() <= LIST_LEN, "march veto list overflow: {} > {LIST_LEN} bytes", list.len());
+    list.resize(LIST_LEN, 0x00);
+
+    // Assemble the trampoline. All absolute operands are derived from
+    // FS_MARCH_VETO so they can't drift from where the bytes land (issue #14
+    // convention).
     debug_assert_eq!(
         rom.read_range(MARCH_VETO_HOOK, 3),
         DISPLACED_JSR,
         "march veto hook site changed — displaced instruction mismatch"
     );
-    rom.write_range(FS_MARCH_VETO, &routine);
+    rom.write_range(FS_MARCH_VETO, &march_veto_routine());
     rom.write_range(FS_MARCH_VETO + ROUTINE_LEN, &offsets);
     rom.write_range(FS_MARCH_VETO + ROUTINE_LEN + OFFSETS_LEN, &list);
     rom.write_range(MARCH_VETO_HOOK, &rom_data::jsr_into_bank(11, FS_MARCH_VETO));
+}
+
+#[cfg(test)]
+mod asm_checks {
+    //! Decode the assembled trampoline and check the structural properties no
+    //! assembler was around to enforce. See [`crate::randomize::rom_data::asm`].
+    use super::*;
+    use crate::randomize::rom_data::asm;
+
+    #[test]
+    fn march_veto_routine_is_well_formed() {
+        let base_cpu = rom_data::prg_bank_file_to_cpu(11, FS_MARCH_VETO);
+        asm::check(&march_veto_routine())
+            .allocation(FS_MARCH_VETO)
+            .origin(base_cpu)
+            .data_from(ROUTINE_LEN)
+            .zero_page(
+                0x02,
+                // Temp_Var15/16 ($0E/$0F) hold the landing address;
+                // Map_Tile_Addr ($63/$64) is the tile pointer the routine
+                // reads through ($63),Y. All four are engine-owned variables.
+                &[0x0E, 0x0F, 0x63, 0x64],
+            )
+            // The hook displaces the vanilla `JSR $B43B` at 0x1740D with a
+            // `JSR` into the trampoline; origin makes the check verify the
+            // hook targets the routine's CPU address.
+            .hook(&DISPLACED_JSR, 0, &rom_data::jsr_into_bank(11, FS_MARCH_VETO))
+            .assert_ok();
+    }
 }
