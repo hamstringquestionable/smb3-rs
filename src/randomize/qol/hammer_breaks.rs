@@ -7,19 +7,20 @@ use crate::rom::Rom;
 // bridge locks on the overworld map.
 //
 // The vanilla hammer routine at PRG026 (file 0x346D5, CPU $A6C5) uses a
-// 7-byte range check: `SEC; SBC #$51; CMP #$02; BCC .found` which only
-// matches rock tiles $51–$52. We replace this with a JSR to a table-driven
+// range check `SBC #$51; CMP #$02; BCC .found` (6 bytes; the `SEC` before
+// it is preserved) which only matches rock tiles $51–$52. We replace this
+// with a JSR to a table-driven
 // subroutine in PRG026 free space whose tables are built per run: the 2 rock
 // tiles are always present, `locks` adds the 3 fortress lock tiles plus every
 // lock tile the seed allocated, and `bridges` adds the water gap
 // lock (0x9D → 0xB3). A vanilla-shaped map gives 2–6 entries; a world-maze map
 // can reach 23, which is why the tables have their own allocation.
 //
-// Patch site 1 — Range check (file 0x346D5, 7 bytes):
-//   `SEC; SBC #$51; CMP #$02; BCC .found` →
-//   `JSR HammerCheckTile; BCC .found; NOP; NOP`
+// Patch site 1 — Range check (file 0x346D5, 6 bytes):
+//   `SBC #$51; CMP #$02; BCC .found` →
+//   `JSR HammerCheckTile; BCC .found; NOP`
 //
-// Patch site 2 — Replacement tile load (file 0x346E9, 3 bytes):
+// Patch site 2 — Replacement tile load (file 0x346E8, 3 bytes):
 //   `LDA $A6B1,X` → `LDA $7EB6` (load from scratch RAM set by subroutine)
 //
 // New subroutine at FS_HAMMER_LOCKS (0x3557F, CPU $B56F), 32 bytes:
@@ -27,7 +28,8 @@ use crate::rom::Rom;
 //   saves/restores X via $7EB7, returns carry clear if breakable.
 //   Its three tables live apart, at FS_HAMMER_TABLES.
 
-/// File offset of the 7-byte range check in the hammer routine ($A6C5).
+/// File offset of the 6-byte range check in the hammer routine ($A6C5);
+/// the `SEC` at 0x346D4 is left in place.
 const HAMMER_RANGE_CHECK: usize = 0x346D5;
 /// File offset of `LDA $A6B1,X` (replacement tile load) at CPU $A6D8.
 const HAMMER_REPLACE_LOAD: usize = 0x346E8;
@@ -124,13 +126,13 @@ pub(crate) fn hammer_breaks_tiles(
     let replace_cpu = tbl_base + table_len as u16;
     let tilefix_cpu = tbl_base + (table_len * 2) as u16;
 
-    // Patch site 1: JSR HammerCheckTile; BCC .found; NOP; NOP
+    // Patch site 1: JSR HammerCheckTile; BCC .found; NOP
     //
-    // Original 7 bytes at 0x346D5 (CPU $A6C5):
-    //   38        SEC
+    // The vanilla bytes at 0x346D5 (CPU $A6C5) are 6:
     //   E9 51     SBC #$51
     //   C9 02     CMP #$02
     //   90 07     BCC .found (+$07) → $A6D2 (file 0x346E2)
+    // The `SEC` at 0x346D4 is left in place.
     //
     // .found ($A6D2) does: STX $01; LSR $01; PHA; TAX; LDA $A6B1,X
     // — the STX $01 needs the *original* X, so the subroutine preserves it.
@@ -138,14 +140,7 @@ pub(crate) fn hammer_breaks_tiles(
     // New BCC at $A6C8 (0x346D8) targeting $A6D2: offset = $A6D2 - $A6CA = 0x08.
     // Only 6 bytes — must preserve DEC $00 (C6 00) at 0x346DB so the outer
     // loop that checks 4 adjacent tiles still works on no-match fall-through.
-    let lo = (HAMMER_LOCKS_SUB_CPU & 0xFF) as u8;
-    let hi = (HAMMER_LOCKS_SUB_CPU >> 8) as u8;
-    #[rustfmt::skip]
-    rom.write_range(HAMMER_RANGE_CHECK, &[
-        0x20, lo, hi,   // JSR HammerCheckTile
-        0x90, 0x08,     // BCC .found (targets $A6D2 / file 0x346E2)
-        0xEA,           // NOP (1 byte padding)
-    ]);
+    rom.write_range(HAMMER_RANGE_CHECK, &range_check_patch());
 
     // Patch site 2: LDA $7EB6 (absolute) instead of LDA $A6B1,X (indexed)
     // Original at 0x346E8 (CPU $A6D8): BD B1 A6 (LDA $A6B1,X)
@@ -159,8 +154,46 @@ pub(crate) fn hammer_breaks_tiles(
     // index 0 or 1), $7EB6 = replacement tile.
     //
     // Code: 32 bytes, tables: 3 × table_len bytes.
+    rom.write_range(
+        FS_HAMMER_LOCKS,
+        &hammer_check_tile(ldx_imm, breakable_cpu, replace_cpu, tilefix_cpu),
+    );
+
+    let mut tables = breakable;
+    tables.extend_from_slice(&replace);
+    tables.extend_from_slice(&tilefix);
+    rom.write_range(FS_HAMMER_TABLES, &tables);
+}
+
+/// The 6-byte patch that replaces the vanilla range check at
+/// [`HAMMER_RANGE_CHECK`]: `JSR` into the subroutine, a `BCC` to `.found`
+/// ($A6D2, whose offset from the branch's next instruction is $08), and one
+/// NOP of padding to keep the site 6 bytes wide.
+fn range_check_patch() -> [u8; 6] {
+    let lo = (HAMMER_LOCKS_SUB_CPU & 0xFF) as u8;
+    let hi = (HAMMER_LOCKS_SUB_CPU >> 8) as u8;
     #[rustfmt::skip]
-    let subroutine: Vec<u8> = vec![
+    let patch = [
+        0x20, lo, hi,   // JSR HammerCheckTile
+        0x90, 0x08,     // BCC .found (targets $A6D2 / file 0x346E2)
+        0xEA,           // NOP (1 byte padding)
+    ];
+    patch
+}
+
+/// The `HammerCheckTile` subroutine written to [`FS_HAMMER_LOCKS`].
+///
+/// The three table operands point into [`FS_HAMMER_TABLES`], a separate
+/// allocation, so the routine is parameterized by their CPU addresses;
+/// `ldx_imm` is `table_len - 1`, the index it counts down from.
+fn hammer_check_tile(
+    ldx_imm: u8,
+    breakable_cpu: u16,
+    replace_cpu: u16,
+    tilefix_cpu: u16,
+) -> Vec<u8> {
+    #[rustfmt::skip]
+    let code = vec![
         // HammerCheckTile:
         0x8E, 0xB7, 0x7E,                                      // STX $7EB7         ; save original X
         0xA2, ldx_imm,                                          // LDX #N            ; N entries (index N..0)
@@ -180,12 +213,7 @@ pub(crate) fn hammer_breaks_tiles(
         0x18,                                                   // CLC               ; found
         0x60,                                                   // RTS
     ];
-    rom.write_range(FS_HAMMER_LOCKS, &subroutine);
-
-    let mut tables = breakable;
-    tables.extend_from_slice(&replace);
-    tables.extend_from_slice(&tilefix);
-    rom.write_range(FS_HAMMER_TABLES, &tables);
+    code
 }
 
 #[cfg(test)]
@@ -327,5 +355,47 @@ mod tests {
         assert_eq!(breakable, vec![0x51, 0x52, 0x9D]);
         assert_eq!(replace, vec![0x45, 0x46, 0xB3]);
         assert_eq!(tilefix, vec![0x00, 0x01, 0x00]);
+    }
+}
+
+#[cfg(test)]
+mod asm_checks {
+    //! Decode each assembled routine and check the structural properties no
+    //! assembler was around to enforce. See [`crate::randomize::rom_data::asm`].
+    use super::*;
+    use crate::randomize::rom_data::asm;
+
+    #[test]
+    fn hammer_check_tile_is_well_formed() {
+        // Representative tables: 6 entries, laid out the way
+        // `hammer_breaks_tiles` lays them out (breakable, replace, tilefix,
+        // one byte each), in FS_HAMMER_TABLES. The table operands point
+        // outside the routine, which the origin check ignores.
+        let tbl_base = prg_bank_file_to_cpu(26, FS_HAMMER_TABLES);
+        asm::check(&hammer_check_tile(5, tbl_base, tbl_base + 6, tbl_base + 12))
+            .allocation(FS_HAMMER_LOCKS)
+            .origin(HAMMER_LOCKS_SUB_CPU)
+            .assert_ok();
+    }
+
+    #[test]
+    fn hammer_range_check_hook_is_well_formed() {
+        // The 6 vanilla bytes the patch overwrites at CPU $A6C5. The `SEC`
+        // before them and the `DEC $00` after are left in place, so the patch
+        // is a fragment: its BCC targets $A6D2, outside the six bytes.
+        asm::check(&range_check_patch())
+            .fragment()
+            .hook(&[0xE9, 0x51, 0xC9, 0x02, 0x90, 0x07], 0, &range_check_patch())
+            .assert_ok();
+    }
+
+    #[test]
+    fn hammer_replace_load_hook_is_well_formed() {
+        // LDA $A6B1,X at CPU $A6D8, replaced by a 3-byte LDA $7EB6. The
+        // load is not a routine either — execution continues into vanilla.
+        asm::check(&[0xAD, 0xB6, 0x7E])
+            .fragment()
+            .hook(&[0xBD, 0xB1, 0xA6], 0, &[0xAD, 0xB6, 0x7E])
+            .assert_ok();
     }
 }
