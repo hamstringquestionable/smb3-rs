@@ -34,43 +34,44 @@ const CARD_CUTSCENE_FLAG: usize = 0x1201F; // $A008[7]
 const CARD_MATCH_INDICATOR: usize = 0x12027; // $A010[7]
 const CARD_CLEAR_GUARD: usize = 0x12090; // BEQ at $A080
 
+// Hook: replace 5 bytes at $BCD8 with JMP $FFE0; NOP; NOP
+#[rustfmt::skip]
+const SPEED_CARD_HOOK: [u8; 5] = [
+    0x4C, 0xE0, 0xFF, // JMP $FFE0
+    0xEA, 0xEA,       // NOP; NOP (pad to 5 bytes)
+];
+// Trampoline at $FFE0 (PRG031, always mapped, 26 bytes):
+//
+// $FFE0: LDA $7D9E,Y      ; displaced: load 3rd card
+// $FFE3: BNE +3            ; if not empty → check cards
+// $FFE5: JMP $BCFF          ; displaced: 3rd card empty → card placement
+// $FFE8: EOR $7D9C,Y       ; A has card[2], XOR card[0]
+// $FFEB: EOR $7D9D,Y       ; XOR card[1]
+// $FFEE: BNE +3            ; non-zero = not one-of-each
+// $FFF0: JMP $BD5A          ; one-of-each: clear cards, RTS
+// $FFF3: LDA #$04           ; displaced: animation state = 4
+// $FFF5: STA $9A,X          ; displaced: store state
+// $FFF7: JMP $BCE1          ; return to normal animation flow
+#[rustfmt::skip]
+const SPEED_CARD_TRAMPOLINE: [u8; 26] = [
+    0xB9, 0x9E, 0x7D, // LDA $7D9E,Y (displaced)
+    0xD0, 0x03,        // BNE +3 (card present)
+    0x4C, 0xFF, 0xBC, // JMP $BCFF (displaced: empty → placement)
+    0x59, 0x9C, 0x7D, // EOR $7D9C,Y
+    0x59, 0x9D, 0x7D, // EOR $7D9D,Y
+    0xD0, 0x03,        // BNE +3 (not one-of-each)
+    0x4C, 0x5A, 0xBD, // JMP $BD5A (clear cards)
+    0xA9, 0x04,        // LDA #$04 (displaced)
+    0x95, 0x9A,        // STA $9A,X (displaced)
+    0x4C, 0xE1, 0xBC, // JMP $BCE1 (continue normal)
+];
+
 /// Patch one-of-each card collection to skip the animation entirely.
 /// Cards are cleared instantly and the level ends as if < 3 cards — a speed bonus.
 /// Other mixed combos and matching triples still play the normal animation.
 pub(crate) fn card_speed_clear(rom: &mut Rom) {
-    // Hook: replace 5 bytes at $BCD8 with JMP $FFE0; NOP; NOP
-    #[rustfmt::skip]
-    rom.write_range(CARD_HOOK, &[
-        0x4C, 0xE0, 0xFF, // JMP $FFE0
-        0xEA, 0xEA,        // NOP; NOP (pad to 5 bytes)
-    ]);
-
-    // Trampoline at $FFE0 (PRG031, always mapped, 26 bytes):
-    //
-    // $FFE0: LDA $7D9E,Y      ; displaced: load 3rd card
-    // $FFE3: BNE +3            ; if not empty → check cards
-    // $FFE5: JMP $BCFF          ; displaced: 3rd card empty → card placement
-    // $FFE8: EOR $7D9C,Y       ; A has card[2], XOR card[0]
-    // $FFEB: EOR $7D9D,Y       ; XOR card[1]
-    // $FFEE: BNE +3            ; non-zero = not one-of-each
-    // $FFF0: JMP $BD5A          ; one-of-each: clear cards, RTS
-    // $FFF3: LDA #$04           ; displaced: animation state = 4
-    // $FFF5: STA $9A,X          ; displaced: store state
-    // $FFF7: JMP $BCE1          ; return to normal animation flow
-    #[rustfmt::skip]
-    rom.write_range(CARD_TRAMPOLINE, &[
-        0xB9, 0x9E, 0x7D, // LDA $7D9E,Y (displaced)
-        0xD0, 0x03,        // BNE +3 (card present)
-        0x4C, 0xFF, 0xBC, // JMP $BCFF (displaced: empty → placement)
-        0x59, 0x9C, 0x7D, // EOR $7D9C,Y
-        0x59, 0x9D, 0x7D, // EOR $7D9D,Y
-        0xD0, 0x03,        // BNE +3 (not one-of-each)
-        0x4C, 0x5A, 0xBD, // JMP $BD5A (clear cards)
-        0xA9, 0x04,        // LDA #$04 (displaced)
-        0x95, 0x9A,        // STA $9A,X (displaced)
-        0x4C, 0xE1, 0xBC, // JMP $BCE1 (continue normal)
-    ]);
-
+    rom.write_range(CARD_HOOK, &SPEED_CARD_HOOK);
+    rom.write_range(CARD_TRAMPOLINE, &SPEED_CARD_TRAMPOLINE);
     // Bank 9 map-screen patches (belt-and-suspenders for map cutscene)
     rom.write_byte(CARD_LIVES_AWARD, 0x00);
     rom.write_byte(CARD_CUTSCENE_FLAG, 0x00);
@@ -109,5 +110,21 @@ mod tests {
         assert_eq!(rom.read_byte(CARD_CUTSCENE_FLAG), 0x00);
         assert_eq!(rom.read_byte(CARD_MATCH_INDICATOR), 0x00);
         assert_eq!(rom.read_range(CARD_CLEAR_GUARD, 2), &[0xEA, 0xEA]);
+    }
+}
+#[cfg(test)]
+mod asm_checks {
+    //! Decode each assembled routine and check the structural properties no
+    //! assembler was around to enforce. See [`crate::randomize::rom_data::asm`].
+    use super::*;
+    use crate::randomize::rom_data::asm;
+    use crate::randomize::rom_data::prg031_file_to_cpu;
+    #[test]
+    fn card_trampoline_is_well_formed() {
+        asm::check(&SPEED_CARD_TRAMPOLINE)
+            .allocation(CARD_TRAMPOLINE)
+            .origin(prg031_file_to_cpu(CARD_TRAMPOLINE))
+            .hook(&[0xB9, 0x9E, 0x7D, 0xF0, 0x22], 0, &SPEED_CARD_HOOK)
+            .assert_ok();
     }
 }
