@@ -370,11 +370,25 @@ impl<'a> Routine<'a> {
 ///
 /// Take one byte too few and the tail of the last displaced instruction is
 /// left behind, where the CPU will run its operand as an opcode.
+///
+/// The vanilla slice must hold every displaced instruction whole; a patch that
+/// runs past it (usually the routine passed where its hook belongs) is an
+/// error, not an index panic.
 fn check_displacement(vanilla: &[u8], offset: usize, patch_len: usize) -> Result<(), String> {
+    let runs_past = || {
+        format!(
+            "the {patch_len}-byte hook at 0x{offset:05X} runs past the {} vanilla byte(s) \
+             given — pass the whole displaced range, and check that the patch argument is \
+             the hook and not the routine",
+            vanilla.len().saturating_sub(offset)
+        )
+    };
     let mut covered = 0;
     let mut displaced = Vec::new();
     while covered < patch_len {
-        let byte = vanilla[offset + covered];
+        let Some(&byte) = vanilla.get(offset + covered) else {
+            return Err(runs_past());
+        };
         let Some((instr, mode)) = Ricoh2a03::decode(byte) else {
             return Err(format!(
                 "vanilla byte at 0x{:05X} (0x{byte:02X}) is not a valid opcode, so the \
@@ -384,6 +398,9 @@ fn check_displacement(vanilla: &[u8], offset: usize, patch_len: usize) -> Result
         };
         displaced.push(instr);
         covered += mode.extra_bytes() as usize + 1;
+        if offset + covered > vanilla.len() {
+            return Err(runs_past());
+        }
     }
     if covered != patch_len {
         return Err(format!(
@@ -409,6 +426,17 @@ mod tests {
         let got: Vec<(usize, usize)> =
             decode(&code).unwrap().iter().map(|i| (i.start, i.len)).collect();
         assert_eq!(got, [(0, 2), (2, 2), (4, 2), (6, 1), (7, 3), (10, 1)]);
+    }
+
+    #[test]
+    fn a_hook_longer_than_its_vanilla_slice_is_an_error_not_a_panic() {
+        // A routine passed where its hook belongs: 5 vanilla bytes, 26 patched.
+        let err = check_displacement(&[0xB9, 0x9E, 0x7D, 0xF0, 0x22], 0, 26).unwrap_err();
+        assert!(err.contains("runs past"), "{err}");
+
+        // NOP NOP NOP, then a JMP with only one of its two operand bytes given.
+        let err = check_displacement(&[0xEA, 0xEA, 0xEA, 0x4C, 0x00], 0, 6).unwrap_err();
+        assert!(err.contains("runs past"), "{err}");
     }
 
     #[test]
