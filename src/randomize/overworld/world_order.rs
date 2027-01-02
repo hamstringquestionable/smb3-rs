@@ -69,6 +69,68 @@ const VANILLA_SITES: [(usize, &[u8], &str); 2] = [
     (DEBUG_FLAG_STA_OFFSET, &[0x8D, 0x60, 0x01], "STA Debug_Flag (the title-screen init)"),
 ];
 
+/// The 12-byte lookup routine written to [`FS_WORLD_ORDER`], replacing
+/// `INC World_Num` with a table-driven next-world jump. `LDA table,X` reads
+/// the next-world table that [`randomize`] writes at [`TABLE_CPU`], the
+/// bytes right after the routine — so the operand is derived from the
+/// routine's fixed origin and the allocation is origin-locked.
+fn lookup_routine() -> Vec<u8> {
+    let table_lo = (TABLE_CPU & 0xFF) as u8;
+    let table_hi = ((TABLE_CPU >> 8) & 0xFF) as u8;
+    #[rustfmt::skip]
+    let routine = vec![
+        0xAE, 0x27, 0x07,             // LDX World_Num ($0727)
+        0xBD, table_lo, table_hi,     // LDA table,X
+        0x8D, 0x27, 0x07,             // STA World_Num ($0727)
+        0x4C, 0xA0, 0x84,             // JMP $84A0 (map init)
+    ];
+    routine
+}
+
+/// The six bytes written to [`WORLD_INC_OFFSET`]: a `JMP` to
+/// [`lookup_routine`] plus three NOPs padding the displaced
+/// `INC World_Num; JMP $84A0`.
+fn world_inc_hook() -> Vec<u8> {
+    let routine_lo = (WORLD_ORDER_CPU & 0xFF) as u8;
+    let routine_hi = ((WORLD_ORDER_CPU >> 8) & 0xFF) as u8;
+    #[rustfmt::skip]
+    let patch = vec![
+        0x4C, routine_lo, routine_hi, // JMP to the lookup routine
+        0xEA, 0xEA, 0xEA,             // NOP NOP NOP (pad)
+    ];
+    patch
+}
+
+/// The 10 bytes written to [`MAP_DISPLAY_OFFSET`], replacing vanilla's
+/// `LDY $0727; INY; TYA; ORA #$F0; STA $0304` with a display-table lookup.
+fn map_display_patch() -> Vec<u8> {
+    let disp_lo = (DISPLAY_TABLE_CPU & 0xFF) as u8;
+    let disp_hi = ((DISPLAY_TABLE_CPU >> 8) & 0xFF) as u8;
+    #[rustfmt::skip]
+    let patch = vec![
+        0xAE, 0x27, 0x07,             // LDX $0727  (World_Num)
+        0xBD, disp_lo, disp_hi,       // LDA $9F24,X (display tile)
+        0x8D, 0x04, 0x03,             // STA $0304
+        0xEA,                         // NOP (pad)
+    ];
+    patch
+}
+
+/// The 10 bytes written to [`STATUS_DISPLAY_OFFSET`], replacing vanilla's
+/// `LDX $0727; INX; TXA; ORA #$F0; STA $0304,Y` with a display-table lookup.
+fn status_display_patch() -> Vec<u8> {
+    let disp_lo = (DISPLAY_TABLE_CPU & 0xFF) as u8;
+    let disp_hi = ((DISPLAY_TABLE_CPU >> 8) & 0xFF) as u8;
+    #[rustfmt::skip]
+    let patch = vec![
+        0xAE, 0x27, 0x07,             // LDX $0727  (World_Num)
+        0xBD, disp_lo, disp_hi,       // LDA $9F24,X (display tile)
+        0x99, 0x04, 0x03,             // STA $0304,Y
+        0xEA,                         // NOP (pad)
+    ];
+    patch
+}
+
 /// Randomize the world progression order.
 ///
 /// Patches the `INC World_Num` instruction to instead use a lookup table
@@ -130,24 +192,10 @@ pub(crate) fn randomize<R: Rng>(rom: &mut Rom, rng: &mut R, world_count: u8) -> 
     next_world[7] = 7;
 
     // Patch the original INC World_Num site to JMP to our routine
-    let routine_lo = (WORLD_ORDER_CPU & 0xFF) as u8;
-    let routine_hi = ((WORLD_ORDER_CPU >> 8) & 0xFF) as u8;
-    #[rustfmt::skip]
-    rom.write_range(WORLD_INC_OFFSET, &[
-        0x4C, routine_lo, routine_hi, // JMP $9F10
-        0xEA, 0xEA, 0xEA,            // NOP NOP NOP (pad)
-    ]);
+    rom.write_range(WORLD_INC_OFFSET, &world_inc_hook());
 
     // Write the lookup routine into free space
-    let table_lo = (TABLE_CPU & 0xFF) as u8;
-    let table_hi = ((TABLE_CPU >> 8) & 0xFF) as u8;
-    #[rustfmt::skip]
-    let routine: Vec<u8> = vec![
-        0xAE, 0x27, 0x07,             // LDX World_Num ($0727)
-        0xBD, table_lo, table_hi,      // LDA table,X
-        0x8D, 0x27, 0x07,             // STA World_Num ($0727)
-        0x4C, 0xA0, 0x84,             // JMP $84A0 (map init)
-    ];
+    let routine = lookup_routine();
     rom.write_range(FS_WORLD_ORDER, &routine);
 
     // Write the lookup table immediately after the routine
@@ -163,28 +211,10 @@ pub(crate) fn randomize<R: Rng>(rom: &mut Rom, rng: &mut R, world_count: u8) -> 
     }
     rom.write_range(DISPLAY_TABLE_OFFSET, &display_tile);
 
-    let disp_lo = (DISPLAY_TABLE_CPU & 0xFF) as u8;
-    let disp_hi = ((DISPLAY_TABLE_CPU >> 8) & 0xFF) as u8;
-
-    // Patch map screen display (PRG010): replace LDY/INY/TYA/ORA/STA with table lookup.
-    // Original 10 bytes: AC 27 07 C8 98 09 F0 8D 04 03
-    #[rustfmt::skip]
-    rom.write_range(MAP_DISPLAY_OFFSET, &[
-        0xAE, 0x27, 0x07,             // LDX $0727  (World_Num)
-        0xBD, disp_lo, disp_hi,       // LDA $9F24,X (display tile)
-        0x8D, 0x04, 0x03,             // STA $0304
-        0xEA,                         // NOP (pad)
-    ]);
-
-    // Patch status bar display (PRG026): replace LDX/INX/TXA/ORA/STA with table lookup.
-    // Original 10 bytes: AE 27 07 E8 8A 09 F0 99 04 03
-    #[rustfmt::skip]
-    rom.write_range(STATUS_DISPLAY_OFFSET, &[
-        0xAE, 0x27, 0x07,             // LDX $0727  (World_Num)
-        0xBD, disp_lo, disp_hi,       // LDA $9F24,X (display tile)
-        0x99, 0x04, 0x03,             // STA $0304,Y
-        0xEA,                         // NOP (pad)
-    ]);
+    // Patch map screen display (PRG010) and the status bar (PRG026): both
+    // replace their world-number arithmetic with a display-table lookup.
+    rom.write_range(MAP_DISPLAY_OFFSET, &map_display_patch());
+    rom.write_range(STATUS_DISPLAY_OFFSET, &status_display_patch());
 
     worlds
 }
@@ -426,5 +456,73 @@ mod tests {
         // position in the progression, and Dark Land is now position 0.
         let display = rom.read_range(DISPLAY_TABLE_OFFSET, 8);
         assert_eq!(display[7], 0xF1, "Dark Land should display as World 1 with world_count=0");
+    }
+}
+
+#[cfg(test)]
+mod asm_checks {
+    //! Decode each assembled routine and check the structural properties no
+    //! assembler was around to enforce. See [`crate::randomize::rom_data::asm`].
+    use super::*;
+    use crate::randomize::rom_data::asm;
+
+    /// The full 28-byte allocation: the 12-byte routine, the 8-byte
+    /// next-world table, the 8-byte display table. The tables are placeholder
+    /// bytes — only the routine's code is decoded; `data_from(12)` tells the
+    /// check the tail is data, so the `LDA table,X` reference into it counts
+    /// as a table read rather than a mid-instruction jump.
+    fn full_allocation() -> Vec<u8> {
+        let mut block = lookup_routine();
+        block.extend_from_slice(&[0u8; 8]); // next-world table
+        block.extend_from_slice(&[0u8; 8]); // display table
+        block
+    }
+
+    #[test]
+    fn lookup_routine_is_well_formed() {
+        asm::check(&full_allocation())
+            .allocation(FS_WORLD_ORDER)
+            .origin(WORLD_ORDER_CPU)
+            .data_from(12)
+            .assert_ok();
+    }
+
+    #[test]
+    fn world_inc_hook_is_well_formed() {
+        // Vanilla at WORLD_INC_OFFSET: INC $0727 (3) + JMP $84A0 (3).
+        // The hook's JMP must target the routine's origin.
+        asm::check(&world_inc_hook())
+            .origin(WORLD_ORDER_CPU)
+            .hook(&[0xEE, 0x27, 0x07, 0x4C, 0xA0, 0x84], 0, &world_inc_hook())
+            .assert_ok();
+    }
+
+    #[test]
+    fn map_display_hook_is_well_formed() {
+        // Vanilla at MAP_DISPLAY_OFFSET: LDY $0727; INY; TYA; ORA #$F0;
+        // STA $0304 (10 bytes). The patch is spliced in place and falls
+        // through into the preserved vanilla, so it is a fragment.
+        asm::check(&map_display_patch())
+            .fragment()
+            .hook(
+                &[0xAC, 0x27, 0x07, 0xC8, 0x98, 0x09, 0xF0, 0x8D, 0x04, 0x03],
+                0,
+                &map_display_patch(),
+            )
+            .assert_ok();
+    }
+
+    #[test]
+    fn status_display_hook_is_well_formed() {
+        // Vanilla at STATUS_DISPLAY_OFFSET: LDX $0727; INX; TXA; ORA #$F0;
+        // STA $0304,Y (10 bytes). Same fragment shape as the map site.
+        asm::check(&status_display_patch())
+            .fragment()
+            .hook(
+                &[0xAE, 0x27, 0x07, 0xE8, 0x8A, 0x09, 0xF0, 0x99, 0x04, 0x03],
+                0,
+                &status_display_patch(),
+            )
+            .assert_ok();
     }
 }
