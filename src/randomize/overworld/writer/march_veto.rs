@@ -77,6 +77,57 @@ pub(super) fn veto_addr(row: usize, col: usize) -> u16 {
     (0x6000 + (col / 16) * 0x1B0 + 0xF0 + (row + 2) * 16 + (col % 16)) as u16
 }
 
+/// The trampoline itself. All absolute operands are derived from
+/// [`FS_MARCH_VETO`] so they can't drift from where the bytes land (issue
+/// #14 convention); the `asm_checks` module decodes these same bytes.
+#[rustfmt::skip]
+fn march_veto_routine() -> [u8; ROUTINE_LEN] {
+    let base_cpu = rom_data::prg_bank_file_to_cpu(11, FS_MARCH_VETO);
+    let loop_cpu = base_cpu + LOOP_OFF as u16;
+    let offsets_cpu = base_cpu + ROUTINE_LEN as u16;
+    let list_cpu = offsets_cpu + OFFSETS_LEN as u16;
+    let lo = |a: u16| (a & 0xFF) as u8;
+    let hi = |a: u16| (a >> 8) as u8;
+
+    [
+        // +0: displaced PickTravel (landing zone)
+        DISPLACED_JSR[0], DISPLACED_JSR[1], DISPLACED_JSR[2],
+        0xA4, 0x02,                               // +3:  LDY Temp_Var3
+        0xB1, 0x63,                               // +5:  LDA (Map_Tile_Addr),Y — landing tile byte
+        0xC9, HAND_TRAP_TILE,                     // +7:  CMP #$E6
+        0xF0, (REJECT_OFF - 11) as u8,            // +9:  BEQ Reject
+        0xA5, 0x63,                               // +11: LDA Map_Tile_AddrL
+        0x18,                                     // +13: CLC
+        0x65, 0x02,                               // +14: ADC Temp_Var3
+        0x85, 0x0E,                               // +16: STA Temp_Var15 = landing addr lo
+        0xA5, 0x64,                               // +18: LDA Map_Tile_AddrH
+        0x69, 0x00,                               // +20: ADC #$00
+        0x85, 0x0F,                               // +22: STA Temp_Var16 = landing addr hi
+        0xAE, 0x27, 0x07,                         // +24: LDX World_Num
+        0xBC, lo(offsets_cpu), hi(offsets_cpu),   // +27: LDY VETO_OFFSETS,X
+        // Loop (+30):
+        0xB9, lo(list_cpu), hi(list_cpu),         // +30: LDA VETO_LIST,Y — entry hi; 0 = end
+        0xF0, (ACCEPT_OFF - 35) as u8,            // +33: BEQ Accept
+        0xC5, 0x0F,                               // +35: CMP Temp_Var16
+        0xD0, 0x09,                               // +37: BNE Next
+        0xB9, lo(list_cpu + 1), hi(list_cpu + 1), // +39: LDA VETO_LIST+1,Y — entry lo
+        0xC5, 0x0E,                               // +42: CMP Temp_Var15
+        0xD0, 0x02,                               // +44: BNE Next
+        0xF0, (REJECT_OFF - 48) as u8,            // +46: BEQ Reject (always taken)
+        // Next (+48):
+        0xC8,                                     // +48: INY
+        0xC8,                                     // +49: INY
+        0x4C, lo(loop_cpu), hi(loop_cpu),         // +50: JMP Loop
+        // Accept (+53): resume at $B400 (vanilla reloads A/X/Y right after)
+        0x60,                                     // +53: RTS
+        // Reject (+54): drop the trampoline frame, then the vanilla reject
+        // path — keeps the give-up path's PLA/PLA/RTS stack contract exact.
+        0x68,                                     // +54: PLA
+        0x68,                                     // +55: PLA
+        0x4C, lo(RETRY_PICK_CPU), hi(RETRY_PICK_CPU), // +56: JMP $B3A3
+    ]
+}
+
 /// Write the march-veto hook, trampoline, and per-world coordinate registry.
 ///
 /// `w8_positions` are the army sprite placements (world 7 implied);
@@ -115,62 +166,45 @@ pub(super) fn write_march_veto(
     assert!(list.len() <= LIST_LEN, "march veto list overflow: {} > {LIST_LEN} bytes", list.len());
     list.resize(LIST_LEN, 0x00);
 
-    // Assemble the trampoline. All absolute operands are derived from
-    // FS_MARCH_VETO so they can't drift from where the bytes land (issue #14
-    // convention).
-    let base_cpu = rom_data::prg_bank_file_to_cpu(11, FS_MARCH_VETO);
-    let loop_cpu = base_cpu + LOOP_OFF as u16;
-    let offsets_cpu = base_cpu + ROUTINE_LEN as u16;
-    let list_cpu = offsets_cpu + OFFSETS_LEN as u16;
-    let lo = |a: u16| (a & 0xFF) as u8;
-    let hi = |a: u16| (a >> 8) as u8;
-
-    #[rustfmt::skip]
-    let routine: [u8; ROUTINE_LEN] = [
-        // +0: displaced PickTravel (landing zone)
-        DISPLACED_JSR[0], DISPLACED_JSR[1], DISPLACED_JSR[2],
-        0xA4, 0x02,                               // +3:  LDY Temp_Var3
-        0xB1, 0x63,                               // +5:  LDA (Map_Tile_Addr),Y — landing tile byte
-        0xC9, HAND_TRAP_TILE,                     // +7:  CMP #$E6
-        0xF0, (REJECT_OFF - 11) as u8,            // +9:  BEQ Reject
-        0xA5, 0x63,                               // +11: LDA Map_Tile_AddrL
-        0x18,                                     // +13: CLC
-        0x65, 0x02,                               // +14: ADC Temp_Var3
-        0x85, 0x0E,                               // +16: STA Temp_Var15 = landing addr lo
-        0xA5, 0x64,                               // +18: LDA Map_Tile_AddrH
-        0x69, 0x00,                               // +20: ADC #$00
-        0x85, 0x0F,                               // +22: STA Temp_Var16 = landing addr hi
-        0xAE, 0x27, 0x07,                         // +24: LDX World_Num
-        0xBC, lo(offsets_cpu), hi(offsets_cpu),   // +27: LDY VETO_OFFSETS,X
-        // Loop (+30):
-        0xB9, lo(list_cpu), hi(list_cpu),         // +30: LDA VETO_LIST,Y — entry hi; 0 = end
-        0xF0, (ACCEPT_OFF - 35) as u8,            // +33: BEQ Accept
-        0xC5, 0x0F,                               // +35: CMP Temp_Var16
-        0xD0, 0x09,                               // +37: BNE Next
-        0xB9, lo(list_cpu + 1), hi(list_cpu + 1), // +39: LDA VETO_LIST+1,Y — entry lo
-        0xC5, 0x0E,                               // +42: CMP Temp_Var15
-        0xD0, 0x02,                               // +44: BNE Next
-        0xF0, (REJECT_OFF - 48) as u8,            // +46: BEQ Reject (always taken)
-        // Next (+48):
-        0xC8,                                     // +48: INY
-        0xC8,                                     // +49: INY
-        0x4C, lo(loop_cpu), hi(loop_cpu),         // +50: JMP Loop
-        // Accept (+53): resume at $B400 (vanilla reloads A/X/Y right after)
-        0x60,                                     // +53: RTS
-        // Reject (+54): drop the trampoline frame, then the vanilla reject
-        // path — keeps the give-up path's PLA/PLA/RTS stack contract exact.
-        0x68,                                     // +54: PLA
-        0x68,                                     // +55: PLA
-        0x4C, lo(RETRY_PICK_CPU), hi(RETRY_PICK_CPU), // +56: JMP $B3A3
-    ];
-
     debug_assert_eq!(
         rom.read_range(MARCH_VETO_HOOK, 3),
         DISPLACED_JSR,
         "march veto hook site changed — displaced instruction mismatch"
     );
-    rom.write_range(FS_MARCH_VETO, &routine);
+    rom.write_range(FS_MARCH_VETO, &march_veto_routine());
     rom.write_range(FS_MARCH_VETO + ROUTINE_LEN, &offsets);
     rom.write_range(FS_MARCH_VETO + ROUTINE_LEN + OFFSETS_LEN, &list);
     rom.write_range(MARCH_VETO_HOOK, &rom_data::jsr_into_bank(11, FS_MARCH_VETO));
+}
+
+#[cfg(test)]
+mod asm_checks {
+    //! Decode the assembled trampoline and check the structural properties no
+    //! assembler was around to enforce. See [`crate::randomize::rom_data::asm`].
+    use super::*;
+    use crate::randomize::rom_data::asm;
+
+    #[test]
+    fn march_veto_routine_is_well_formed() {
+        let base_cpu = rom_data::prg_bank_file_to_cpu(11, FS_MARCH_VETO);
+        asm::check(&march_veto_routine())
+            .allocation(FS_MARCH_VETO)
+            .origin(base_cpu)
+            .data_from(ROUTINE_LEN)
+            .zero_page(
+                0x02,
+                // Temp_Var15/16 ($0E/$0F) hold the landing address;
+                // Map_Tile_Addr ($63/$64) is the tile pointer the routine
+                // reads through ($63),Y. Vanilla's march code holds all four
+                // live across the same window — it sets them before the
+                // displaced `JSR $B43B` and reads them after — so the
+                // trampoline is no more exposed to the NMI than vanilla is.
+                &[0x0E, 0x0F, 0x63, 0x64],
+            )
+            // The hook displaces the vanilla `JSR $B43B` at 0x1740D with a
+            // `JSR` into the trampoline; origin makes the check verify the
+            // hook targets the routine's CPU address.
+            .hook(&DISPLACED_JSR, 0, &rom_data::jsr_into_bank(11, FS_MARCH_VETO))
+            .assert_ok();
+    }
 }
