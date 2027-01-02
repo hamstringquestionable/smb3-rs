@@ -80,6 +80,7 @@ pub(super) fn veto_addr(row: usize, col: usize) -> u16 {
 /// The trampoline itself. All absolute operands are derived from
 /// [`FS_MARCH_VETO`] so they can't drift from where the bytes land (issue
 /// #14 convention); the `asm_checks` module decodes these same bytes.
+#[rustfmt::skip]
 fn march_veto_routine() -> [u8; ROUTINE_LEN] {
     let base_cpu = rom_data::prg_bank_file_to_cpu(11, FS_MARCH_VETO);
     let loop_cpu = base_cpu + LOOP_OFF as u16;
@@ -88,8 +89,7 @@ fn march_veto_routine() -> [u8; ROUTINE_LEN] {
     let lo = |a: u16| (a & 0xFF) as u8;
     let hi = |a: u16| (a >> 8) as u8;
 
-    #[rustfmt::skip]
-    let routine: [u8; ROUTINE_LEN] = [
+    [
         // +0: displaced PickTravel (landing zone)
         DISPLACED_JSR[0], DISPLACED_JSR[1], DISPLACED_JSR[2],
         0xA4, 0x02,                               // +3:  LDY Temp_Var3
@@ -125,8 +125,7 @@ fn march_veto_routine() -> [u8; ROUTINE_LEN] {
         0x68,                                     // +54: PLA
         0x68,                                     // +55: PLA
         0x4C, lo(RETRY_PICK_CPU), hi(RETRY_PICK_CPU), // +56: JMP $B3A3
-    ];
-    routine
+    ]
 }
 
 /// Write the march-veto hook, trampoline, and per-world coordinate registry.
@@ -167,9 +166,6 @@ pub(super) fn write_march_veto(
     assert!(list.len() <= LIST_LEN, "march veto list overflow: {} > {LIST_LEN} bytes", list.len());
     list.resize(LIST_LEN, 0x00);
 
-    // Assemble the trampoline. All absolute operands are derived from
-    // FS_MARCH_VETO so they can't drift from where the bytes land (issue #14
-    // convention).
     debug_assert_eq!(
         rom.read_range(MARCH_VETO_HOOK, 3),
         DISPLACED_JSR,
@@ -199,7 +195,10 @@ mod asm_checks {
                 0x02,
                 // Temp_Var15/16 ($0E/$0F) hold the landing address;
                 // Map_Tile_Addr ($63/$64) is the tile pointer the routine
-                // reads through ($63),Y. All four are engine-owned variables.
+                // reads through ($63),Y. Vanilla's march code holds all four
+                // live across the same window — it sets them before the
+                // displaced `JSR $B43B` and reads them after — so the
+                // trampoline is no more exposed to the NMI than vanilla is.
                 &[0x0E, 0x0F, 0x63, 0x64],
             )
             // The hook displaces the vanilla `JSR $B43B` at 0x1740D with a

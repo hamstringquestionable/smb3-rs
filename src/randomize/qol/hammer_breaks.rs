@@ -144,8 +144,7 @@ pub(crate) fn hammer_breaks_tiles(
 
     // Patch site 2: LDA $7EB6 (absolute) instead of LDA $A6B1,X (indexed)
     // Original at 0x346E8 (CPU $A6D8): BD B1 A6 (LDA $A6B1,X)
-    // New: AD B6 7E (LDA $7EB6)
-    rom.write_range(HAMMER_REPLACE_LOAD, &[0xAD, 0xB6, 0x7E]);
+    rom.write_range(HAMMER_REPLACE_LOAD, &REPLACE_LOAD_PATCH);
 
     // Subroutine + tables at FS_HAMMER_LOCKS (CPU $B56F), up to 50 bytes.
     //
@@ -165,20 +164,22 @@ pub(crate) fn hammer_breaks_tiles(
     rom.write_range(FS_HAMMER_TABLES, &tables);
 }
 
+/// The 3-byte patch written at [`HAMMER_REPLACE_LOAD`].
+const REPLACE_LOAD_PATCH: [u8; 3] = [0xAD, 0xB6, 0x7E]; // LDA $7EB6
+
 /// The 6-byte patch that replaces the vanilla range check at
 /// [`HAMMER_RANGE_CHECK`]: `JSR` into the subroutine, a `BCC` to `.found`
 /// ($A6D2, whose offset from the branch's next instruction is $08), and one
 /// NOP of padding to keep the site 6 bytes wide.
+#[rustfmt::skip]
 fn range_check_patch() -> [u8; 6] {
     let lo = (HAMMER_LOCKS_SUB_CPU & 0xFF) as u8;
     let hi = (HAMMER_LOCKS_SUB_CPU >> 8) as u8;
-    #[rustfmt::skip]
-    let patch = [
+    [
         0x20, lo, hi,   // JSR HammerCheckTile
         0x90, 0x08,     // BCC .found (targets $A6D2 / file 0x346E2)
         0xEA,           // NOP (1 byte padding)
-    ];
-    patch
+    ]
 }
 
 /// The `HammerCheckTile` subroutine written to [`FS_HAMMER_LOCKS`].
@@ -186,14 +187,14 @@ fn range_check_patch() -> [u8; 6] {
 /// The three table operands point into [`FS_HAMMER_TABLES`], a separate
 /// allocation, so the routine is parameterized by their CPU addresses;
 /// `ldx_imm` is `table_len - 1`, the index it counts down from.
+#[rustfmt::skip]
 fn hammer_check_tile(
     ldx_imm: u8,
     breakable_cpu: u16,
     replace_cpu: u16,
     tilefix_cpu: u16,
-) -> Vec<u8> {
-    #[rustfmt::skip]
-    let code = vec![
+) -> [u8; 32] {
+    [
         // HammerCheckTile:
         0x8E, 0xB7, 0x7E,                                      // STX $7EB7         ; save original X
         0xA2, ldx_imm,                                          // LDX #N            ; N entries (index N..0)
@@ -212,8 +213,7 @@ fn hammer_check_tile(
         0xAE, 0xB7, 0x7E,                                      // LDX $7EB7         ; restore original X
         0x18,                                                   // CLC               ; found
         0x60,                                                   // RTS
-    ];
-    code
+    ]
 }
 
 #[cfg(test)]
@@ -375,16 +375,8 @@ mod asm_checks {
         asm::check(&hammer_check_tile(5, tbl_base, tbl_base + 6, tbl_base + 12))
             .allocation(FS_HAMMER_LOCKS)
             .origin(HAMMER_LOCKS_SUB_CPU)
-            .assert_ok();
-    }
-
-    #[test]
-    fn hammer_range_check_hook_is_well_formed() {
-        // The 6 vanilla bytes the patch overwrites at CPU $A6C5. The `SEC`
-        // before them and the `DEC $00` after are left in place, so the patch
-        // is a fragment: its BCC targets $A6D2, outside the six bytes.
-        asm::check(&range_check_patch())
-            .fragment()
+            // The 6 vanilla bytes the range-check patch overwrites at CPU
+            // $A6C5; its JSR must name this routine's origin.
             .hook(&[0xE9, 0x51, 0xC9, 0x02, 0x90, 0x07], 0, &range_check_patch())
             .assert_ok();
     }
@@ -393,9 +385,9 @@ mod asm_checks {
     fn hammer_replace_load_hook_is_well_formed() {
         // LDA $A6B1,X at CPU $A6D8, replaced by a 3-byte LDA $7EB6. The
         // load is not a routine either — execution continues into vanilla.
-        asm::check(&[0xAD, 0xB6, 0x7E])
+        asm::check(&REPLACE_LOAD_PATCH)
             .fragment()
-            .hook(&[0xBD, 0xB1, 0xA6], 0, &[0xAD, 0xB6, 0x7E])
+            .hook(&[0xBD, 0xB1, 0xA6], 0, &REPLACE_LOAD_PATCH)
             .assert_ok();
     }
 }

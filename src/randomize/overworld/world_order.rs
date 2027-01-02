@@ -74,61 +74,57 @@ const VANILLA_SITES: [(usize, &[u8], &str); 2] = [
 /// the next-world table that [`randomize`] writes at [`TABLE_CPU`], the
 /// bytes right after the routine — so the operand is derived from the
 /// routine's fixed origin and the allocation is origin-locked.
-fn lookup_routine() -> Vec<u8> {
+#[rustfmt::skip]
+fn lookup_routine() -> [u8; 12] {
     let table_lo = (TABLE_CPU & 0xFF) as u8;
     let table_hi = ((TABLE_CPU >> 8) & 0xFF) as u8;
-    #[rustfmt::skip]
-    let routine = vec![
+    [
         0xAE, 0x27, 0x07,             // LDX World_Num ($0727)
         0xBD, table_lo, table_hi,     // LDA table,X
         0x8D, 0x27, 0x07,             // STA World_Num ($0727)
         0x4C, 0xA0, 0x84,             // JMP $84A0 (map init)
-    ];
-    routine
+    ]
 }
 
 /// The six bytes written to [`WORLD_INC_OFFSET`]: a `JMP` to
 /// [`lookup_routine`] plus three NOPs padding the displaced
 /// `INC World_Num; JMP $84A0`.
-fn world_inc_hook() -> Vec<u8> {
+#[rustfmt::skip]
+fn world_inc_hook() -> [u8; 6] {
     let routine_lo = (WORLD_ORDER_CPU & 0xFF) as u8;
     let routine_hi = ((WORLD_ORDER_CPU >> 8) & 0xFF) as u8;
-    #[rustfmt::skip]
-    let patch = vec![
+    [
         0x4C, routine_lo, routine_hi, // JMP to the lookup routine
         0xEA, 0xEA, 0xEA,             // NOP NOP NOP (pad)
-    ];
-    patch
+    ]
 }
 
 /// The 10 bytes written to [`MAP_DISPLAY_OFFSET`], replacing vanilla's
 /// `LDY $0727; INY; TYA; ORA #$F0; STA $0304` with a display-table lookup.
-fn map_display_patch() -> Vec<u8> {
+#[rustfmt::skip]
+fn map_display_patch() -> [u8; 10] {
     let disp_lo = (DISPLAY_TABLE_CPU & 0xFF) as u8;
     let disp_hi = ((DISPLAY_TABLE_CPU >> 8) & 0xFF) as u8;
-    #[rustfmt::skip]
-    let patch = vec![
+    [
         0xAE, 0x27, 0x07,             // LDX $0727  (World_Num)
         0xBD, disp_lo, disp_hi,       // LDA $9F24,X (display tile)
         0x8D, 0x04, 0x03,             // STA $0304
         0xEA,                         // NOP (pad)
-    ];
-    patch
+    ]
 }
 
 /// The 10 bytes written to [`STATUS_DISPLAY_OFFSET`], replacing vanilla's
 /// `LDX $0727; INX; TXA; ORA #$F0; STA $0304,Y` with a display-table lookup.
-fn status_display_patch() -> Vec<u8> {
+#[rustfmt::skip]
+fn status_display_patch() -> [u8; 10] {
     let disp_lo = (DISPLAY_TABLE_CPU & 0xFF) as u8;
     let disp_hi = ((DISPLAY_TABLE_CPU >> 8) & 0xFF) as u8;
-    #[rustfmt::skip]
-    let patch = vec![
+    [
         0xAE, 0x27, 0x07,             // LDX $0727  (World_Num)
         0xBD, disp_lo, disp_hi,       // LDA $9F24,X (display tile)
         0x99, 0x04, 0x03,             // STA $0304,Y
         0xEA,                         // NOP (pad)
-    ];
-    patch
+    ]
 }
 
 /// Randomize the world progression order.
@@ -472,7 +468,7 @@ mod asm_checks {
     /// check the tail is data, so the `LDA table,X` reference into it counts
     /// as a table read rather than a mid-instruction jump.
     fn full_allocation() -> Vec<u8> {
-        let mut block = lookup_routine();
+        let mut block = lookup_routine().to_vec();
         block.extend_from_slice(&[0u8; 8]); // next-world table
         block.extend_from_slice(&[0u8; 8]); // display table
         block
@@ -484,15 +480,8 @@ mod asm_checks {
             .allocation(FS_WORLD_ORDER)
             .origin(WORLD_ORDER_CPU)
             .data_from(12)
-            .assert_ok();
-    }
-
-    #[test]
-    fn world_inc_hook_is_well_formed() {
-        // Vanilla at WORLD_INC_OFFSET: INC $0727 (3) + JMP $84A0 (3).
-        // The hook's JMP must target the routine's origin.
-        asm::check(&world_inc_hook())
-            .origin(WORLD_ORDER_CPU)
+            // Vanilla at WORLD_INC_OFFSET: INC $0727 (3) + JMP $84A0 (3).
+            // The hook's JMP must target the routine's origin.
             .hook(&[0xEE, 0x27, 0x07, 0x4C, 0xA0, 0x84], 0, &world_inc_hook())
             .assert_ok();
     }
