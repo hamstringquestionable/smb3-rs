@@ -112,6 +112,7 @@ mod tests {
         assert_eq!(rom.read_range(CARD_CLEAR_GUARD, 2), &[0xEA, 0xEA]);
     }
 }
+
 #[cfg(test)]
 mod asm_checks {
     //! Decode each assembled routine and check the structural properties no
